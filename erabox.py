@@ -34,7 +34,7 @@ from phone_usb import UsbImport
 from video import Playback
 
 APP_NAME = "Erabox"
-APP_VERSION = "2.6.1"
+APP_VERSION = "2.6.2"
 LAN_PORT = 8765
 CHUNK = 1024 * 1024
 

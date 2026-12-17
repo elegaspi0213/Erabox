@@ -49,7 +49,7 @@ const I = {
 
 const S = {
   view: 'all', q: '', items: [], index: new Map(), sel: new Set(), anchor: -1,
-  status: null, version: -1, stale: false, lastLoad: 0, groups: [],
+  status: null, version: -1, stale: false, lastLoad: 0, scrolledAt: 0, groups: [],
   vIdx: -1, quick: false, dirty: false, recv: null,
 };
 
@@ -221,8 +221,11 @@ async function poll() {
     else if (st.version !== S.version) { S.version = st.version; S.stale = true; }
     const busy = st.indexing.total > 0;
     const importing = st.usb && st.usb.stage === 'copying';
-    const wait = S.view === 'storage' ? 8000 : importing ? 12000 : busy ? 5000 : 900;
-    if (S.stale && $('#viewer').hidden && S.view !== 'duplicates' && S.view !== 'drive' && Date.now() - S.lastLoad > wait) {
+    // A full rebuild of a big gallery takes a moment, so during imports refresh it less often there,
+    // and never while you're scrolling.
+    const big = S.items.length > 5000;
+    const wait = S.view === 'storage' ? 8000 : importing ? (big ? 20000 : 12000) : busy ? (big ? 15000 : 5000) : 900;
+    if (S.stale && $('#viewer').hidden && Date.now() - S.scrolledAt > 1200 && S.view !== 'duplicates' && S.view !== 'drive' && Date.now() - S.lastLoad > wait) {
       S.stale = false; load(true);
     }
   } catch (e) { /* app is closing or busy */ }
@@ -257,6 +260,7 @@ async function load(keepScroll = false) {
   }
   // Remember which photo is at the top of the view (after the fetch, so scrolling meanwhile counts),
   // then put that same photo back in the same place. New photos arriving above it don't move you.
+  if (keepScroll && !groups && patchTiles(items)) return;
   const anchor = keepScroll ? topTile() : null;
   S.items = items; if (groups) S.groups = groups;
   const sc2 = $('#content').scrollTop;
@@ -266,6 +270,26 @@ async function load(keepScroll = false) {
   if (!keepScroll) { $('#content').scrollTop = 0; return; }
   $('#content').scrollTop = sc2;
   if (anchor) restoreTile(anchor);
+}
+/* Same photos in the same order (the usual case while People or video thumbnails are being worked
+   on in the background): update only the tiles that changed instead of rebuilding the whole
+   gallery, which froze the window for a moment in big libraries. */
+const SAME_PLACE = ['id', 'taken', 'added', 'kind'];
+const SAME_LOOK = ['thumb', 'fav', 'cloud', 'name', 'size', 'w', 'h'];
+function patchTiles(items) {
+  const old = S.items;
+  if (!old.length || old.length !== items.length || !$('#content .tile')) return false;
+  for (let i = 0; i < items.length; i++) if (SAME_PLACE.some(k => old[i][k] !== items[i][k])) return false;
+  const c = $('#content');
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    if (SAME_LOOK.every(k => old[i][k] === it[k])) continue;
+    const el = c.querySelector(`.tile[data-i="${i}"]`);
+    if (el) el.outerHTML = tile(it, i, S.view === 'largest' ? flatCap(it) : '');
+  }
+  S.items = items;
+  updateSel();
+  return true;
 }
 function topTile() {
   const c = $('#content'), top = c.getBoundingClientRect().top;
@@ -378,10 +402,11 @@ function renderTimeline() {
   return h + '</div></div></div></section>';
 }
 
+const flatCap = it => `<div class="cap"><b class="sz">${fmtSize(it.size)}</b>${it.w ? ` · ${it.w}×${it.h}` : ''}</div>`;
 function renderFlat() {
   const total = S.items.reduce((n, it) => n + (it.size || 0), 0);
   let h = `<div class="dupehead"><div>Your biggest files first. Together these ${plural(S.items.length, 'item')} take <b>${fmtSize(total)}</b>. Big videos are usually the fastest way to free up space.</div></div><div class="grid">`;
-  S.items.forEach((it, i) => { h += tile(it, i, `<div class="cap"><b class="sz">${fmtSize(it.size)}</b>${it.w ? ` · ${it.w}×${it.h}` : ''}</div>`); });
+  S.items.forEach((it, i) => { h += tile(it, i, flatCap(it)); });
   return h + '</div>';
 }
 
@@ -1309,7 +1334,7 @@ function openMenu(x, y, ids, i) {
   });
 }
 document.addEventListener('mousedown', e => { if (!e.target.closest('#ctxmenu')) closeMenu(); });
-$('#content').addEventListener('scroll', () => { if (Date.now() - (DND.menuAt || 0) > 250) closeMenu(); }, { passive: true });
+$('#content').addEventListener('scroll', () => { S.scrolledAt = Date.now(); if (Date.now() - (DND.menuAt || 0) > 250) closeMenu(); }, { passive: true });
 addEventListener('blur', closeMenu);
 addEventListener('resize', closeMenu);
 addEventListener('resize', resizeMonths);
