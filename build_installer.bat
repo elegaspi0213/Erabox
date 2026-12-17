@@ -1,6 +1,6 @@
 @echo off
 REM ---------------------------------------------------------------------------
-REM  Builds installer\Output\Erabox-Setup-2.4.9.exe
+REM  Builds installer\Output\Erabox-Setup-2.5.0.exe
 REM  Needs (developer PC only, end users need nothing):
 REM    - Python 3.10+  (python.org, tick "Add python.exe to PATH")
 REM    - Inno Setup 6  (jrsoftware.org/isdl.php)
@@ -16,12 +16,21 @@ REM to build it in; without it, users load their own Google key.
 set GCLIENT=
 if exist google_client.json set GCLIENT=--add-data "google_client.json;."
 
+REM The small ffmpeg.exe that plays iPhone (HEVC) videos: build it on Linux or WSL with
+REM tools\build_ffmpeg.sh ffmpeg-bin, or copy ffmpeg-bin from a GitHub Actions run (artifact ffmpeg-win64).
+set FFMPEG=
+if exist ffmpeg-bin\ffmpeg.exe (
+  set FFMPEG=--add-binary "ffmpeg-bin\ffmpeg.exe;." --add-data "ffmpeg-bin\ffmpeg-LICENSE.txt;."
+) else (
+  echo WARNING: ffmpeg-bin\ffmpeg.exe not found: iPhone HEVC videos won't play on PCs without the HEVC codec.
+)
+
 echo.
 echo === Building Erabox.exe ===
 python -m PyInstaller --noconfirm --clean --windowed --name Erabox ^
   --icon assets\erabox.ico ^
   --version-file version_info.txt ^
-  --add-data "ui;ui" %GCLIENT% ^
+  --add-data "ui;ui" %GCLIENT% %FFMPEG% ^
   --collect-all pillow_heif ^
   --collect-submodules send2trash ^
   --collect-submodules webview ^
@@ -46,7 +55,7 @@ echo === Building the installer ===
 %ISCC% installer\Erabox.iss || goto :fail
 
 echo.
-echo Done! Installer: %~dp0installer\Output\Erabox-Setup-2.4.9.exe
+echo Done! Installer: %~dp0installer\Output\Erabox-Setup-2.5.0.exe
 pause
 exit /b 0
 
