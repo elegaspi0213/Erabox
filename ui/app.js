@@ -42,6 +42,9 @@ const I = {
   palette: svg('<path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.8-.8 1.8-1.8 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-1 .8-1.8 1.8-1.8H17a4 4 0 0 0 4-4C21 6.6 17 3 12 3Z"/><circle cx="7.5" cy="11" r="1.1"/><circle cx="10" cy="7" r="1.1"/><circle cx="14.5" cy="7" r="1.1"/>'),
   coffee: svg('<path d="M4 9h13v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5z"/><path d="M17 10.5h1.5a2.5 2.5 0 0 1 0 5H17M8 2.5c-.6.8-.6 1.7 0 2.5M12 2.5c-.6.8-.6 1.7 0 2.5"/>'),
   big: svg('<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8 16V8l4 5 4-5v8"/>'),
+  person: svg('<circle cx="12" cy="8" r="4"/><path d="M4.5 21a7.5 7.5 0 0 1 15 0"/>'),
+  personX: svg('<circle cx="10" cy="8" r="4"/><path d="M3 21a7 7 0 0 1 11.5-5.4M16.5 15.5l5 5m0-5-5 5"/>'),
+  eyeOff: svg('<path d="M3 3l18 18M10.6 5.1A9.8 9.8 0 0 1 12 5c5 0 9 4.5 10 7a13 13 0 0 1-2.6 3.7M6.6 6.6C4.4 8 2.8 10.2 2 12c1 2.5 5 7 10 7 1.9 0 3.6-.6 5-1.5M9.9 9.9a3 3 0 0 0 4.2 4.2"/>'),
 };
 
 const S = {
@@ -129,12 +132,14 @@ const VIEWS = {
   all: ['All photos', 'images'], favorites: ['Favorites', 'heart'], videos: ['Videos', 'video'],
   screenshots: ['Screenshots', 'phone'], recent: ['Recently added', 'clock'], duplicates: ['Duplicates', 'copy'],
   largest: ['Largest files', 'big'], notbacked: ['Not backed up yet', 'cloud'],
-  drive: ['Google Drive', 'cloud'], storage: ['Storage', 'disk'],
+  drive: ['Google Drive', 'cloud'], storage: ['Storage', 'disk'], people: ['People', 'person'],
 };
-const PAGES = new Set(['drive', 'storage']);
+const PAGES = new Set(['drive', 'storage', 'people']);
+const faceURL = fid => `/face/${fid}.jpg?k=${KEY}`;
 function viewTitle() {
   if (VIEWS[S.view]) return VIEWS[S.view][0];
   const [kind, id] = S.view.split(':');
+  if (kind === 'person') return S.person?.id === +id ? (S.person.name || 'Unnamed person') : 'Person';
   const list = kind === 'album' ? S.status?.albums : S.status?.folders;
   return list?.find(x => String(x.id) === id)?.name || (kind === 'album' ? 'Album' : 'Folder');
 }
@@ -148,6 +153,8 @@ function renderNav() {
     + item('all', 'images', 'All photos', c.all) + item('favorites', 'heart', 'Favorites', c.favorites)
     + item('videos', 'video', 'Videos', c.videos) + item('screenshots', 'phone', 'Screenshots', c.screenshots)
     + item('recent', 'clock', 'Recently added', c.recent)
+    + (st.people?.enabled !== false ? item('people', 'person', 'People', st.people?.count || null,
+      st.people?.progress?.total ? `<i class="dstate" title="Looking for faces">${Math.floor(st.people.progress.done / st.people.progress.total * 100)}%</i>` : '') : '')
     + '<div class="navh">Cleanup</div>' + item('duplicates', 'copy', 'Duplicates', null)
     + item('largest', 'big', 'Largest files', null)
     + `<button class="nav" data-act="quick">${I.zap}<span>Quick sort</span></button>`
@@ -209,6 +216,7 @@ async function poll() {
     if (S.recv) drawReceive();
     if (S.usb) drawUsb();
     if (S.view === 'drive' && $('#viewer').hidden) renderPage();
+    if (S.view === 'people') drawFaceProgress();
     if (first) { S.version = st.version; await load(); }
     else if (st.version !== S.version) { S.version = st.version; S.stale = true; }
     const busy = st.indexing.total > 0;
@@ -228,6 +236,7 @@ async function load(keepScroll = false) {
   if (PAGES.has(S.view)) {
     S.items = []; S.index = new Map();
     if (S.view === 'storage') S.stats = await api('stats');
+    if (S.view === 'people') S.people = await api('people' + (S.showHidden ? '?hidden=1' : ''));
     renderPage();
     if (keepScroll) $('#content').scrollTop = sc;
     return;
@@ -239,7 +248,11 @@ async function load(keepScroll = false) {
     groups = d.groups.map(g => ({ ...g, ids: g.ids.filter(id => byId.has(id)) })).filter(g => g.ids.length > 1);
     items = groups.flatMap(g => g.ids.map(id => byId.get(id)));
   } else {
-    const r = await api(`photos?view=${encodeURIComponent(S.view)}&q=${encodeURIComponent(S.q)}`);
+    const view = S.view;
+    const [r, ppl] = await Promise.all([
+      api(`photos?view=${encodeURIComponent(view)}&q=${encodeURIComponent(S.q)}`),
+      view.startsWith('person:') ? api('people?hidden=1') : null]);
+    if (ppl) S.person = ppl.people.find(p => p.id === +view.split(':')[1]) || { id: +view.split(':')[1], name: '' };
     items = r.items.map(toItem);
   }
   // Remember which photo is at the top of the view (after the fetch, so scrolling meanwhile counts),
@@ -360,6 +373,7 @@ function emptyState() {
     case 'recent': return box('clock', 'Nothing new', 'Photos added in the last 30 days appear here.', recv);
     case 'duplicates': return box('check', 'No duplicates found', 'Your library has no exact copies or look-alike photos right now.');
   }
+  if (S.view.startsWith('person:')) return box('person', 'No photos', 'This person has no photos left in your library.', `<button data-view="people">${I.person}All people</button>`);
   if (S.view.startsWith('album:')) return box('album', 'This album is empty', 'Select photos anywhere in your library, then choose “Add to album”.');
   if (S.status?.indexing.total) return box('refresh', 'Indexing your photos…', 'Thumbnails appear here as they\'re ready.');
   return box('images', 'No photos yet', 'Send photos from your iPhone or Android phone, or add a folder that already has photos on this PC.', recv + add);
@@ -369,6 +383,8 @@ function renderViewActions() {
   const v = S.view; let h = '';
   if (v === 'storage') h = `<button class="ghost" data-act="reloadDupes">${I.refresh}Refresh</button>`;
   else if (v.startsWith('album:')) h = `<button class="ghost" data-act="renameAlbum">${I.edit}Rename</button><button class="ghost danger" data-act="deleteAlbum">${I.trash}Delete album</button>`;
+  else if (v.startsWith('person:')) h = `<button class="ghost" data-view="people">${I.left}People</button><button class="ghost" data-act="namePerson">${I.edit}${S.person?.name ? 'Rename' : 'Add a name'}</button><button class="ghost" data-act="hidePerson">${I.eyeOff}${S.person?.hidden ? 'Show in People' : 'Hide'}</button>`;
+  else if (v === 'people') h = `<button class="ghost" data-act="peopleHidden">${I.eyeOff}${S.showHidden ? 'Hide hidden people' : 'Show hidden people'}</button>`;
   else if (v.startsWith('folder:')) h = `<button class="ghost" data-act="rescan">${I.refresh}Rescan</button><button class="ghost" data-act="removeFolder">${I.minus}Remove from library</button>`;
   else if (v === 'duplicates') h = `<button class="ghost" data-act="reloadDupes">${I.refresh}Refresh</button>`;
   $('#viewActions').innerHTML = h;
@@ -405,6 +421,7 @@ function updateSel() {
   const allFav = n && [...S.sel].every(id => S.items[S.index.get(id)]?.fav);
   $('[data-sel="fav"]').innerHTML = `${I.heart}${allFav ? 'Unfavorite' : 'Favorite'}`;
   $('[data-sel="unalbum"]').hidden = !S.view.startsWith('album:');
+  $('[data-sel="notperson"]').hidden = !S.view.startsWith('person:');
 }
 function selectDay(dayEl) {
   const idx = [...dayEl.querySelectorAll('.tile')].map(t => +t.dataset.i);
@@ -495,6 +512,26 @@ const actions = {
     if (!await confirmBox('Remove folder from library?', `“${esc(viewTitle())}” will no longer show in Erabox. <b>The files stay on your PC.</b>`, 'Remove')) return;
     await api('folders/remove', { id }); toast('Folder removed from library'); await poll1(); go('all');
   },
+  async namePerson() {
+    const p = S.person; if (!p) return;
+    await renamePerson(p);
+  },
+  async hidePerson() {
+    const p = S.person; if (!p) return;
+    await api('people/hide', { person: p.id, value: !p.hidden });
+    toast(p.hidden ? 'Back in People' : 'Hidden from People. Show it again from People › Show hidden people.');
+    if (!p.hidden) go('people'); else { p.hidden = false; renderViewActions(); }
+  },
+  async peopleHidden() { S.showHidden = !S.showHidden; await load(true); },
+  async peopleToggle() {
+    const on = !S.people?.enabled;
+    if (!on && !await confirmBox('Turn off People?', 'Erabox stops looking for faces in new photos. The people you already have stay until you choose “Forget all faces”.', 'Turn off')) return;
+    await api('people/enabled', { value: on }); await poll1(); await load(true);
+  },
+  async peopleForget() {
+    if (!await confirmBox('Forget all faces?', 'This deletes every face, name and person group Erabox made. Your photos are not touched. If People is on, Erabox starts looking for faces again from scratch.', 'Forget all faces', true)) return;
+    await api('people/forget', {}); toast('All faces forgotten'); S.showHidden = false; await poll1(); await load(true);
+  },
   async rescan() { await api('rescan', {}); toast('Rescanning…'); },
   async reloadDupes() { await load(true); },
   selectExtras() {
@@ -538,6 +575,11 @@ const selActions = {
     clearSel(); refreshAll();
   }),
   trash: () => safe(async () => { if (await trashIds([...S.sel])) { clearSel(); refreshAll(); } }),
+  notperson: () => safe(async () => {
+    const ids = [...S.sel];
+    await api('people/remove', { person: +S.view.split(':')[1], ids });
+    toast(`Took ${plural(ids.length, 'photo')} out. Erabox won't put them back here.`); clearSel(); refreshAll();
+  }),
   clear: clearSel,
 };
 
@@ -668,12 +710,14 @@ async function loadInfo(it) {
   const p = $('#vPanel');
   const d = await api('photo/' + it.id).catch(() => null);
   if (!d || S.items[S.vIdx]?.id !== it.id) return;
+  S.vFaces = d.faces || [];
   const row = (k, v) => v ? `<div><dt>${k}</dt><dd>${v}</dd></div>` : '';
   p.innerHTML = `<h4>Details</h4><dl>
     ${row('Taken', esc(F_FULL.format(new Date(d.taken * 1000))))}
     ${row('File', esc(d.name))}
     ${row('Size', `${fmtSize(d.size)}${d.width ? ` · ${d.width} × ${d.height}` : ''}${d.width ? ` · ${(d.width * d.height / 1e6).toFixed(1)} MP` : ''}`)}
     ${row('Camera', esc([d.make, d.model].filter(Boolean).join(' ')))}
+    ${row('People', d.faces?.length ? `<div class="chips">${d.faces.map(f => `<button class="chip face${f.name ? '' : ' unnamed'}" data-face="${f.id}" data-fname="${esc(f.name)}" title="${f.name ? 'Change who this is' : 'Name this person'}"><img src="${faceURL(f.id)}" alt="">${esc(f.name || 'Add name')}</button>`).join('')}</div>` : '')}
     ${row('Albums', d.albums.length ? `<div class="chips">${d.albums.map(a => `<span class="chip">${esc(a.name)}</span>`).join('')}</div>` : '')}
     ${row('Location', `<code>${esc(d.path)}</code>`)}
     ${row('Added', d.source === 'phone' ? 'Received from phone' : 'Found in folder')}
@@ -924,6 +968,7 @@ $('#searchIcon').innerHTML = I.search;
 $('#quickBtn').innerHTML = `${I.zap}Quick sort`;
 $('[data-sel="album"]').innerHTML = `${I.albumAdd}Add to album`;
 $('[data-sel="unalbum"]').innerHTML = `${I.minus}Remove from album`;
+$('[data-sel="notperson"]').innerHTML = `${I.personX}Not this person`;
 $('[data-sel="organize"]').innerHTML = `${I.sort}Sort into folders`;
 $('[data-sel="drive"]').innerHTML = `${I.cloudUp}Upload to Drive`;
 $('[data-sel="trash"]').innerHTML = `${I.trash}Recycle Bin`;
@@ -960,6 +1005,28 @@ $('#content').addEventListener('click', e => {
   if (e.target.closest('.chk') || S.sel.size || e.ctrlKey || e.metaKey || e.shiftKey) { toggle(i, e.shiftKey); return; }
   openViewer(i);
 });
+$('#vPanel').addEventListener('click', e => {
+  const b = e.target.closest('[data-face]'); if (!b) return;
+  safe(async () => {
+    const name = await namePrompt(b.dataset.fname ? 'Who is this?' : 'Name this person', b.dataset.fname, true);
+    if (name === null) return;
+    await api('faces/name', { face: +b.dataset.face, name });
+    toast(name ? `Saved as ${name}` : 'Removed the name from this face');
+    S.dirty = true; loadInfo(S.items[S.vIdx]); poll1();
+  });
+});
+const faceBox = (b, on) => {
+  const img = $('#vMedia img'); let box = $('#vMedia .facebox');
+  if (!on || !img) { box?.remove(); return; }
+  const f = (S.vFaces || []).find(x => x.id === +b.dataset.face); if (!f) return;
+  const r = img.getBoundingClientRect(), m = $('#vMedia').getBoundingClientRect();
+  const s = Math.min(r.width / img.naturalWidth, r.height / img.naturalHeight);
+  const w = img.naturalWidth * s, h = img.naturalHeight * s, x0 = r.left + (r.width - w) / 2 - m.left, y0 = r.top + (r.height - h) / 2 - m.top;
+  if (!box) { box = document.createElement('div'); box.className = 'facebox'; $('#vMedia').appendChild(box); }
+  Object.assign(box.style, { left: x0 + f.x * w + 'px', top: y0 + f.y * h + 'px', width: f.w * w + 'px', height: f.h * h + 'px' });
+};
+$('#vPanel').addEventListener('mouseover', e => { const b = e.target.closest('[data-face]'); if (b) faceBox(b, true); });
+$('#vPanel').addEventListener('mouseout', e => { const b = e.target.closest('[data-face]'); if (b) faceBox(b, false); });
 $('#content').addEventListener('error', e => {
   if (e.target.tagName === 'IMG') e.target.outerHTML = `<div class="ph">${I.images}</div>`;
 }, true);
@@ -1161,6 +1228,7 @@ function openMenu(x, y, ids, i) {
       <div class="cm-sub">${albums.map(a => `<button data-cm="album" data-aid="${a.id}">${I.album}<span>${esc(a.name)}</span><em>${a.count}</em></button>`).join('')}
         ${albums.length ? '<div class="cm-sep"></div>' : ''}<button data-cm="newalbum">${I.plus}New album…</button></div></div>
     ${inAlbum ? `<button data-cm="unalbum">${I.minus}Remove from this album</button>` : ''}
+    ${S.view.startsWith('person:') ? `<button data-cm="notperson">${I.personX}Not this person</button>` : ''}
     <button data-cm="drive">${I.cloudUp}Upload to Google Drive</button>
     ${one ? `<button data-cm="reveal">${I.folder}Show in folder</button>` : ''}
     <button data-cm="organize">${I.sort}Sort into Year/Month folders</button>
@@ -1186,6 +1254,7 @@ function openMenu(x, y, ids, i) {
         const name = await promptBox('New album', 'Album name', '', 'Create'); if (!name) return;
         await api('albums/create', { name, ids }); toast(`Created “${name}”`);
       }
+      else if (act === 'notperson') { await api('people/remove', { person: +S.view.split(':')[1], ids }); toast('Taken out of this person'); clearSel(); }
       else if (act === 'unalbum') { await api('albums/remove', { album: +S.view.split(':')[1], ids }); toast('Removed from the album'); clearSel(); }
       else if (act === 'drive') {
         if (!S.status.drive.connected) { go('drive'); toast('Connect Google Drive first.'); return; }
@@ -1215,7 +1284,7 @@ function renderPage() {
   updateSel();
   const el = $('#content');
   const sc = el.scrollTop;
-  el.innerHTML = `<div class="page">${S.view === 'drive' ? drivePage() : storagePage()}</div>`;
+  el.innerHTML = `<div class="page">${S.view === 'drive' ? drivePage() : S.view === 'people' ? peoplePage() : storagePage()}</div>`;
   el.scrollTop = sc;
 }
 const meter = (parts, cls = '') => `<div class="meter ${cls}">${parts.map(p => `<i class="${p.c || ''}" style="width:${Math.max(0, Math.min(100, p.pct)).toFixed(2)}%" title="${esc(p.t || '')}"></i>`).join('')}</div>`;
@@ -1378,3 +1447,62 @@ document.addEventListener('click', e => {
   if (!b) return;
   S.view = 'all'; S.q = b.dataset.year; $('#search').value = S.q; S.sel.clear(); renderNav(); safe(() => load());
 });
+
+/* ---------------- People (faces) ---------------- */
+async function namePrompt(title, value = '', allowEmpty = false) {
+  const names = (await api('people?hidden=1').catch(() => ({ people: [] }))).people.map(p => p.name).filter(Boolean);
+  return new Promise(res => {
+    const c = openModal(`<h2>${esc(title)}</h2><label class="field"><span>Name</span><input id="pIn" list="pplNames" value="${esc(value)}" placeholder="e.g. Mom" autocomplete="off"></label>
+      <datalist id="pplNames">${[...new Set(names)].map(n => `<option value="${esc(n)}">`).join('')}</datalist>
+      <p class="muted small">Type a name you already used to put them together.</p>
+      <div class="mbtns"><button data-r="0">Cancel</button><button class="primary" data-r="1">Save</button></div>`);
+    modalClose = res;
+    const inp = c.querySelector('#pIn');
+    const done = ok => { const v = inp.value.trim(); if (ok && !v && !allowEmpty) return; closeModal(ok ? v : null); };
+    c.querySelector('[data-r="0"]').onclick = () => done(false);
+    c.querySelector('[data-r="1"]').onclick = () => done(true);
+    inp.onkeydown = e => { if (e.key === 'Enter') done(true); };
+    inp.focus(); inp.select();
+  });
+}
+async function renamePerson(p) {
+  const name = await namePrompt(p.name ? 'Rename' : 'Who is this?', p.name);
+  if (!name || name === p.name) return;
+  const all = (await api('people?hidden=1')).people;
+  const other = all.find(o => o.id !== p.id && o.name.toLowerCase() === name.toLowerCase());
+  if (other && !await confirmBox(`Same person as ${other.name}?`, `There is already someone called <b>${esc(other.name)}</b>. Their photos and these will be put together as one person.`, 'Put together')) return;
+  const r = await api('people/name', { person: p.id, name });
+  toast(r.merged ? `Put together with ${other.name}` : `Named ${name}`);
+  await poll1();
+  if (S.view === 'person:' + p.id && r.id !== p.id) go('person:' + r.id); else await load(true);
+}
+function faceProgressHtml(P) {
+  const pr = P.progress || {};
+  if (!P.enabled) return '';
+  if (pr.total) return `<div class="fprog"><span>${I.person}Looking for faces · ${pr.done.toLocaleString()} of ${pr.total.toLocaleString()} photos</span><div class="bar"><i style="width:${(pr.done / pr.total * 100).toFixed(1)}%"></i></div></div>`;
+  return '';
+}
+function drawFaceProgress() {
+  const el = $('#facesProg'), st = S.status?.people; if (!el || !st) return;
+  el.innerHTML = faceProgressHtml(st);
+  if (S.people && !st.progress.total && S.people.progress?.total) { S.people.progress = st.progress; load(true); }
+}
+function peoplePage() {
+  const P = S.people || { people: [], enabled: true, available: true, progress: {} };
+  if (!P.available) return `<div class="card"><h3>${I.warn}People isn't available</h3><p class="muted">The face models that come with Erabox are missing. Reinstall Erabox to get People back.</p></div>`;
+  if (!P.enabled) return `<div class="card"><h3>${I.person}People is off</h3><p class="muted">Turn it on and Erabox looks for faces in your photos and groups the photos of each person, like the People album on an iPhone. It all happens on this PC. Photos and faces are never uploaded.</p><div class="mbtns" style="justify-content:flex-start"><button class="primary" data-act="peopleToggle">${I.person}Turn on People</button></div></div>`;
+  const card = p => `<button class="person${p.hidden ? ' hid' : ''}" data-view="person:${p.id}"><span class="face">${p.face ? `<img loading="lazy" src="${faceURL(p.face)}" alt="">` : I.person}</span><b>${p.name ? esc(p.name) : '<i>Add a name</i>'}</b><small>${plural(p.count, 'photo')}</small></button>`;
+  const named = P.people.filter(p => p.name), unnamed = P.people.filter(p => !p.name);
+  let h = `<div id="facesProg">${faceProgressHtml(P)}</div>`;
+  if (!P.people.length) {
+    h += `<div class="empty"><div class="big">${I.person}</div><h2>${P.progress?.total ? 'Finding people…' : 'No people yet'}</h2><p>${P.progress?.total
+      ? 'Erabox is looking at your photos one by one. People show up here once someone is in 3 or more photos.'
+      : P.images ? 'Nobody shows up in 3 or more of your photos yet. As you add photos, people appear here.' : 'Add photos first. Erabox finds the people in them by itself.'}</p></div>`;
+  } else {
+    if (named.length) h += `<section><h2 class="phead">Named<span>${named.length}</span></h2><div class="pgrid">${named.map(card).join('')}</div></section>`;
+    if (unnamed.length) h += `<section><h2 class="phead">${named.length ? 'Who are they?' : 'People in your photos'}<span>${unnamed.length}</span></h2><p class="muted small">Click someone, then “Add a name”. Give two groups the same name to put them together.</p><div class="pgrid">${unnamed.map(card).join('')}</div></section>`;
+  }
+  h += `<div class="card pfoot"><div><b>${I.check}Private</b><p class="muted small">Faces are found and matched on this PC. Your photos and faces are never uploaded anywhere.${P.images ? ` Looked at ${P.looked.toLocaleString()} of ${plural(P.images, 'photo')}.` : ''}</p></div>
+    <div class="row"><button class="ghost" data-act="peopleToggle">Turn off People</button><button class="ghost danger" data-act="peopleForget">${I.trash}Forget all faces</button></div></div>`;
+  return h;
+}

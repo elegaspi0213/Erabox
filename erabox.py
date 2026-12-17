@@ -34,7 +34,7 @@ from phone_usb import UsbImport
 from video import Playback
 
 APP_NAME = "Erabox"
-APP_VERSION = "2.5.4"
+APP_VERSION = "2.6.0"
 LAN_PORT = 8765
 CHUNK = 1024 * 1024
 
@@ -341,6 +341,7 @@ class AppServer:
             "indexing": self.lib.progress,
             "counts": self.lib.counts(),
             "albums": self.lib.albums(),
+            "people": self.lib.people_status(),
             "folders": self.lib.folders(),
             "usb": self.usb.public() if self.usb else None,
             "phone": {**self.phone.state, "url": self.phone.url(ip), "ip": ip, "ips": ips,
@@ -377,6 +378,8 @@ class AppServer:
             return self.playback.info(int(parts[1]), vpath)
         if path == "duplicates":
             return {"groups": L.duplicates()}
+        if path == "people":
+            return {"people": L.people(bool(query.get("hidden"))), **L.people_status()}
         if path == "qr":
             return {"matrix": self.qr(query.get("text", ""))}
         if path == "stats":
@@ -410,6 +413,30 @@ class AppServer:
             return {"ok": True}
         if path == "albums/delete":
             L.delete_album(body["album"])
+            return {"ok": True}
+        if path == "people/name":
+            return L.name_person(body["person"], body.get("name"))
+        if path == "people/merge":
+            L.merge_people(body["person"], body.get("others", []))
+            return {"ok": True}
+        if path == "people/hide":
+            L.hide_person(body["person"], bool(body.get("value", True)))
+            return {"ok": True}
+        if path == "people/remove":
+            L.remove_from_person(body["person"], ids)
+            return {"ok": True}
+        if path == "people/cover":
+            L.set_cover(body["person"], body["face"])
+            return {"ok": True}
+        if path == "faces/name":
+            return L.name_face(body["face"], body.get("name"))
+        if path == "people/enabled":
+            self.settings["people"] = bool(body.get("value", True))
+            self.persist()
+            L.set_faces_enabled(self.settings["people"])
+            return {"ok": True}
+        if path == "people/forget":
+            L.forget_faces()
             return {"ok": True}
         if path == "folders/pick":
             p = pick_folder()
@@ -638,6 +665,9 @@ def _app_handler(app: AppServer):
             if p.startswith("/thumb/"):
                 t = app.lib.thumb_path(int(p.split("/")[2]))
                 return self._file(t, "image/jpeg") if t else self._send(404, "", "text/plain")
+            if p.startswith("/face/"):
+                t = app.lib.face_crop_path(int(p.split("/")[2].split(".")[0]))
+                return self._file(t, "image/jpeg") if t else self._send(404, "", "text/plain")
             if p.startswith("/view/"):
                 pid = int(p.split("/")[2])
                 path, ext, kind = app.lib.path_of(pid)
@@ -742,6 +772,7 @@ def main():
     settings = load_settings()
     settings.setdefault("theme", "dark")
     lib = Library(data_dir())
+    lib.faces_enabled = settings.get("people", True)
     save_dir = settings.get("save_dir") or str(Path.home() / "Pictures" / "Erabox")
     os.makedirs(save_dir, exist_ok=True)
     if lib.folder_for(os.path.join(save_dir, "x")) is None:

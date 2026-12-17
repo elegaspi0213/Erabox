@@ -1,6 +1,6 @@
 @echo off
 REM ---------------------------------------------------------------------------
-REM  Builds installer\Output\Erabox-Setup-2.5.4.exe
+REM  Builds installer\Output\Erabox-Setup-2.6.0.exe
 REM  Needs (developer PC only, end users need nothing):
 REM    - Python 3.10+  (python.org, tick "Add python.exe to PATH")
 REM    - Inno Setup 6  (jrsoftware.org/isdl.php)
@@ -25,12 +25,17 @@ if exist ffmpeg-bin\ffmpeg.exe (
   echo WARNING: ffmpeg-bin\ffmpeg.exe not found: iPhone HEVC videos won't play on PCs without the HEVC codec.
 )
 
+REM Face models for People (downloaded once, SHA-256 checked).
+python -m pip install onnx || goto :fail
+python tools\get_face_models.py models face-models-src || goto :fail
+
 echo.
 echo === Building Erabox.exe ===
 python -m PyInstaller --noconfirm --clean --windowed --noupx --name Erabox ^
   --icon assets\erabox.ico ^
   --version-file version_info.txt ^
   --add-data "ui;ui" %GCLIENT% %FFMPEG% ^
+  --add-data "models;models" --collect-binaries onnxruntime ^
   --collect-all pillow_heif ^
   --collect-submodules send2trash ^
   --collect-submodules webview ^
@@ -55,7 +60,7 @@ echo === Building the installer ===
 %ISCC% installer\Erabox.iss || goto :fail
 
 echo.
-echo Done! Installer: %~dp0installer\Output\Erabox-Setup-2.5.4.exe
+echo Done! Installer: %~dp0installer\Output\Erabox-Setup-2.6.0.exe
 pause
 exit /b 0
 
