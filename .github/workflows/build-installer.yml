@@ -111,6 +111,18 @@ jobs:
           python -m pip install -r requirements.txt
           python -m pip install --verbose --no-cache-dir --no-binary=pyinstaller pyinstaller
 
+      # Face models for People (see faces.py), checked by SHA-256 and cached between runs.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            models
+            face-models-src
+          key: face-models-${{ hashFiles('tools/get_face_models.py') }}
+      - name: Get face models
+        run: |
+          python -m pip install onnx
+          python tools/get_face_models.py models face-models-src
+
       # Erabox's published Google sign-in (Desktop app OAuth client JSON), kept in the
       # GOOGLE_OAUTH_CLIENT_JSON repository secret. Without it the app asks users for their own key.
       - name: Build Erabox.exe
@@ -129,6 +141,7 @@ jobs:
           python -m PyInstaller --noconfirm --clean --windowed --noupx --name Erabox `
             --icon assets/erabox.ico --version-file version_info.txt `
             --add-data "ui;ui" @extra --collect-all pillow_heif `
+            --add-data "models;models" --collect-binaries onnxruntime `
             --add-binary "ffmpeg-bin/ffmpeg.exe;." --add-data "ffmpeg-bin/ffmpeg-LICENSE.txt;." `
             --collect-submodules send2trash --collect-submodules webview `
             erabox.py

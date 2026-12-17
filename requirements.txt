@@ -3,3 +3,5 @@ Pillow>=10.0
 pillow-heif>=0.16
 Send2Trash>=1.8
 qrcode>=7.4
+onnxruntime>=1.17
+numpy>=1.26

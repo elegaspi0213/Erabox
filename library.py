@@ -17,6 +17,8 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
+from people import PeopleMixin
+
 try:
     import pillow_heif
 
@@ -102,7 +104,7 @@ def unique_path(folder: Path, name: str) -> Path:
     return p
 
 
-class Library:
+class Library(PeopleMixin):
     def __init__(self, data_dir):
         self.dir = Path(data_dir)
         self.thumbs = self.dir / "thumbs"
@@ -156,6 +158,7 @@ class Library:
         for col in ("cloud_id", "cloud_state", "cloud_error"):  # Google Drive backup
             if col not in cols:
                 self.db.execute(f"ALTER TABLE photos ADD COLUMN {col} TEXT")
+        self._people_schema()
 
     def q(self, sql, args=()):
         with self.lock:
@@ -260,6 +263,7 @@ class Library:
         self.progress = {"done": 0, "total": 0}
         self.bump()
         self.video_thumbs_async()
+        self.faces_async()
 
     # --------------------------------------------------------- video thumbnails
     def video_thumbs_async(self):
@@ -337,11 +341,15 @@ class Library:
                     pid = cur.lastrowid
                     new = True
             (self.previews / f"{pid}.jpg").unlink(missing_ok=True)
+            if not new and meta["kind"] == "image":
+                self.faces_reset_photo(pid)
             if meta["thumb_bytes"]:
                 (self.thumbs / f"{pid}.jpg").write_bytes(meta["thumb_bytes"])
             self.bump()
             if meta["kind"] == "video":
                 self.video_thumbs_async()
+            elif source != "scan":
+                self.faces_async()
             if new and self.on_new:
                 try:
                     self.on_new(pid, source)
@@ -429,6 +437,9 @@ class Library:
         elif view.startswith("album:"):
             where.append("id IN (SELECT photo_id FROM album_photos WHERE album_id=?)")
             args.append(int(view.split(":", 1)[1]))
+        elif view.startswith("person:"):
+            where.append("id IN (SELECT photo_id FROM faces WHERE person_id=?)")
+            args.append(int(view.split(":", 1)[1]))
         elif view.startswith("folder:"):
             where.append("folder_id=?")
             args.append(int(view.split(":", 1)[1]))
@@ -436,8 +447,9 @@ class Library:
             like = f"%{tok}%"
             conds = ["name LIKE ?", "strftime('%Y-%m-%d', taken, 'unixepoch', 'localtime') LIKE ?",
                      "make LIKE ?", "model LIKE ?",
-                     "id IN (SELECT ap.photo_id FROM album_photos ap JOIN albums a ON a.id=ap.album_id WHERE a.name LIKE ?)"]
-            a = [like] * 5
+                     "id IN (SELECT ap.photo_id FROM album_photos ap JOIN albums a ON a.id=ap.album_id WHERE a.name LIKE ?)",
+                     "id IN (SELECT f.photo_id FROM faces f JOIN people pe ON pe.id=f.person_id WHERE pe.name LIKE ?)"]
+            a = [like] * 6
             t = tok.lower()
             month = next((i for i in range(1, 13) if len(t) >= 3 and calendar.month_name[i].lower().startswith(t)), None)
             if month:
@@ -532,6 +544,7 @@ class Library:
         d["albums"] = [dict(a) for a in self.q(
             "SELECT a.id, a.name FROM albums a JOIN album_photos ap ON ap.album_id=a.id "
             "WHERE ap.photo_id=? ORDER BY a.name", (pid,))]
+        d["faces"] = self.photo_faces(pid)
         return d
 
     def path_of(self, pid):

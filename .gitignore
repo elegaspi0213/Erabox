@@ -6,3 +6,5 @@ __pycache__/
 google_client.json
 msix-test/
 ffmpeg-bin/
+models/
+face-models-src/
