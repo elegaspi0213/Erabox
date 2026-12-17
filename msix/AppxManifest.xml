@@ -39,15 +39,6 @@
         <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" Square71x71Logo="Assets\SmallTile.png"
           Square310x310Logo="Assets\LargeTile.png" />
       </uap:VisualElements>
-      <Extensions>
-        <!-- Same as the .exe installer's netsh rule: phones on PRIVATE Wi-Fi can reach the
-             upload page (Erabox tries ports 8765 to 8784). Windows removes it on uninstall. -->
-        <desktop2:Extension Category="windows.firewallRules">
-          <desktop2:FirewallRules Executable="Erabox.exe">
-            <desktop2:Rule Direction="in" IPProtocol="TCP" Profile="private" LocalPortMin="8765" LocalPortMax="8784" />
-          </desktop2:FirewallRules>
-        </desktop2:Extension>
-      </Extensions>
     </Application>
 
     <!-- "Start Erabox when I sign in": a hidden second entry that starts Erabox minimized.
@@ -70,4 +61,13 @@
     <Capability Name="privateNetworkClientServer" />
     <rescap:Capability Name="runFullTrust" />
   </Capabilities>
+  <!-- Same as the .exe installer's netsh rule: phones on PRIVATE Wi-Fi can reach the
+       upload page (Erabox tries ports 8765 to 8784). Windows removes it on uninstall. -->
+  <Extensions>
+    <desktop2:Extension Category="windows.firewallRules">
+      <desktop2:FirewallRules Executable="Erabox.exe">
+        <desktop2:Rule Direction="in" IPProtocol="TCP" Profile="private" LocalPortMin="8765" LocalPortMax="8784" />
+      </desktop2:FirewallRules>
+    </desktop2:Extension>
+  </Extensions>
 </Package>
