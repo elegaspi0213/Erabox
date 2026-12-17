@@ -67,13 +67,19 @@ function Get-Dcims {
   foreach ($dev in (Get-Devices)) {
     $stores = Kids $dev
     $found = $false
+    # Don't trust IsFolder here: phone storages and folders can report False. Opening them is the test.
     foreach ($x in $stores) {
-      if ($x.IsFolder -and $x.Name -eq 'DCIM') { [void]$list.Add(@{ dev = $dev.Name; folder = $x.GetFolder }); $found = $true }
+      if ([string]$x.Name -eq 'DCIM') { $g = $null; try { $g = $x.GetFolder } catch {}; if ($g) { [void]$list.Add(@{ dev = $dev.Name; folder = $g }); $found = $true } }
     }
     foreach ($store in $stores) {
-      if ($found -or -not $store.IsFolder) { continue }
-      foreach ($x in (Kids $store)) {
-        if ($x.IsFolder -and $x.Name -eq 'DCIM') { [void]$list.Add(@{ dev = $dev.Name; folder = $x.GetFolder }); $found = $true }
+      if ($found) { continue }
+      $inside = Kids $store
+      if ($Mode -eq 'list') {
+        $kn = @(); foreach ($k in $inside) { $f2 = $false; try { $f2 = [bool]$k.IsFolder } catch {}; $kn += ([string]$k.Name + $(if ($f2) { '/' } else { '' })); if ($kn.Count -ge 8) { break } }
+        Emit @{ t = 'seen'; ns = 'storage'; name = ([string]$dev.Name + ' > ' + [string]$store.Name); fs = $false; kids = $kn }
+      }
+      foreach ($x in $inside) {
+        if ([string]$x.Name -eq 'DCIM') { $g = $null; try { $g = $x.GetFolder } catch {}; if ($g) { [void]$list.Add(@{ dev = $dev.Name; folder = $g }); $found = $true } }
       }
     }
     if (-not $found -and $stores.Count -eq 0 -and $Mode -eq 'list') { Emit @{ t = 'locked'; dev = $dev.Name } }
@@ -97,9 +103,10 @@ if ($Mode -eq 'list') {
   foreach ($d in $dcims) {
     Emit @{ t = 'device'; dev = $d.dev }
     foreach ($sub in $d.folder.Items()) {
-      if (-not $sub.IsFolder) { continue }
-      foreach ($f in $sub.GetFolder.Items()) {
-        if ($f.IsFolder) { continue }
+      $sf = $null; try { $sf = $sub.GetFolder } catch {}
+      if ($null -eq $sf) { continue }
+      foreach ($f in $sf.Items()) {
+        if ($f.IsFolder -and -not ([string]$f.Name -match '\.[A-Za-z0-9]{2,5}$')) { continue }
         $size = 0; try { $size = [int64]$f.Size } catch {}
         if (-not $size) { $s2 = Prop $f 'System.Size'; if ($s2) { $size = [int64]$s2 } }
         $dm = $null; try { $dm = [datetime]$f.ModifyDate } catch {}
@@ -127,8 +134,9 @@ if ($Mode -eq 'copy') {
       if (-not $index.ContainsKey($key)) {
         $map = @{}
         foreach ($sub in $d.folder.Items()) {
-          if ($sub.IsFolder -and $sub.Name -eq $it.dir) {
-            foreach ($f in $sub.GetFolder.Items()) { if (-not $f.IsFolder) { $map[(File-Name $f)] = $f } }
+          if ([string]$sub.Name -eq $it.dir) {
+            $sf = $null; try { $sf = $sub.GetFolder } catch {}
+            if ($sf) { foreach ($f in $sf.Items()) { $map[(File-Name $f)] = $f } }
           }
         }
         $index[$key] = $map
