@@ -196,7 +196,7 @@ function renderUsbChip() {
   if (!u || u.stage !== 'copying' || S.usb) { el.hidden = true; return; }
   el.hidden = false;
   const pct = u.bytes ? u.copied_bytes / u.bytes * 100 : 0;
-  el.innerHTML = `<span>${I.phone}Copying from phone ${(u.copied + u.failed).toLocaleString()} / ${u.total.toLocaleString()}</span><div class="ubar"><i style="width:${pct.toFixed(1)}%"></i></div>`;
+  el.innerHTML = `<span>${I.phone}Copying from phone<em>${Math.floor(pct)}%</em></span><div class="ubar"><i style="width:${pct.toFixed(1)}%"></i></div><small>${(u.copied + u.failed).toLocaleString()} of ${u.total.toLocaleString()}</small>`;
 }
 $('#usbChip').onclick = () => openUsb();
 async function poll() {
@@ -212,7 +212,8 @@ async function poll() {
     if (first) { S.version = st.version; await load(); }
     else if (st.version !== S.version) { S.version = st.version; S.stale = true; }
     const busy = st.indexing.total > 0;
-    const wait = S.view === 'storage' ? 8000 : busy ? 5000 : 900;
+    const importing = st.usb && st.usb.stage === 'copying';
+    const wait = S.view === 'storage' ? 8000 : importing ? 12000 : busy ? 5000 : 900;
     if (S.stale && $('#viewer').hidden && S.view !== 'duplicates' && S.view !== 'drive' && Date.now() - S.lastLoad > wait) {
       S.stale = false; load(true);
     }
@@ -222,7 +223,7 @@ async function poll() {
 
 /* ---------------- loading & rendering ---------------- */
 async function load(keepScroll = false) {
-  const sc = $('#content').scrollTop;
+  const sc = $('#content').scrollTop;  // pages only
   S.lastLoad = Date.now();
   if (PAGES.has(S.view)) {
     S.items = []; S.index = new Map();
@@ -231,19 +232,47 @@ async function load(keepScroll = false) {
     if (keepScroll) $('#content').scrollTop = sc;
     return;
   }
+  let items, groups = null;
   if (S.view === 'duplicates') {
     const [d, all] = await Promise.all([api('duplicates'), api('photos?view=all')]);
     const byId = new Map(all.items.map(a => [a[0], toItem(a)]));
-    S.groups = d.groups.map(g => ({ ...g, ids: g.ids.filter(id => byId.has(id)) })).filter(g => g.ids.length > 1);
-    S.items = S.groups.flatMap(g => g.ids.map(id => byId.get(id)));
+    groups = d.groups.map(g => ({ ...g, ids: g.ids.filter(id => byId.has(id)) })).filter(g => g.ids.length > 1);
+    items = groups.flatMap(g => g.ids.map(id => byId.get(id)));
   } else {
     const r = await api(`photos?view=${encodeURIComponent(S.view)}&q=${encodeURIComponent(S.q)}`);
-    S.items = r.items.map(toItem);
+    items = r.items.map(toItem);
   }
+  // Remember which photo is at the top of the view (after the fetch, so scrolling meanwhile counts),
+  // then put that same photo back in the same place. New photos arriving above it don't move you.
+  const anchor = keepScroll ? topTile() : null;
+  S.items = items; if (groups) S.groups = groups;
+  const sc2 = $('#content').scrollTop;
   S.index = new Map(S.items.map((it, i) => [it.id, i]));
   for (const id of [...S.sel]) if (!S.index.has(id)) S.sel.delete(id);
   render();
-  $('#content').scrollTop = keepScroll ? sc : 0;
+  if (!keepScroll) { $('#content').scrollTop = 0; return; }
+  $('#content').scrollTop = sc2;
+  if (anchor) restoreTile(anchor);
+}
+function topTile() {
+  const c = $('#content'), top = c.getBoundingClientRect().top;
+  if (c.scrollTop < 5) return { atTop: true };
+  for (const el of c.querySelectorAll('.tile')) {
+    const r = el.getBoundingClientRect();
+    if (r.bottom > top + 2) {
+      const it = S.items[+el.dataset.i];
+      return it ? { id: it.id, off: r.top - top } : null;
+    }
+  }
+  return null;
+}
+function restoreTile(a) {
+  const c = $('#content');
+  if (a.atTop) { c.scrollTop = 0; return; }
+  const i = S.index.get(a.id); if (i === undefined) return;
+  const el = c.querySelector(`.tile[data-i="${i}"]`); if (!el) return;
+  // Months off screen are sized by estimate until drawn, so settle in two passes.
+  for (let k = 0; k < 2; k++) c.scrollTop += el.getBoundingClientRect().top - c.getBoundingClientRect().top - a.off;
 }
 
 function render() {
