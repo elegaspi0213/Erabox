@@ -280,3 +280,75 @@
   box.addEventListener('click', e => { if (e.target === box || e.target.classList.contains('lb-close') || e.target === body) close(); });
   addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
 })();
+
+// People: photos appear, faces are found, then grouped into people and named
+(() => {
+  const st = document.getElementById('peopleStage');
+  if (!st) return;
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const status = st.querySelector('.ps-status span');
+  const names = [...st.querySelectorAll('.pp-name')];
+  const pps = [...st.querySelectorAll('.pp')];
+  st.querySelectorAll('.pt').forEach((t, i) => t.style.setProperty('--i', i));
+  st.querySelectorAll('.pf').forEach((f, i) => f.style.setProperty('--i', i));
+  const setStage = n => { st.classList.remove('s1', 's2', 's3', 's4'); if (n) st.classList.add('s' + n); };
+  const finalState = () => {
+    setStage(3); status.textContent = 'Found 3 people';
+    names.forEach(n => { n.textContent = n.dataset.name; n.classList.add('named'); });
+  };
+  if (reduce) { finalState(); return; }
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  let visible = false, running = false;
+  const type = async (el, text) => {
+    el.textContent = ''; el.classList.add('typing', 'named');
+    for (const ch of text) { el.textContent += ch; await wait(120); }
+    el.classList.remove('typing');
+  };
+  const run = async () => {
+    running = true;
+    while (visible) {
+      st.removeAttribute('data-hl'); pps.forEach(p => p.classList.remove('hl'));
+      names.forEach(n => { n.textContent = 'Add a name'; n.classList.remove('named', 'typing'); });
+      setStage(0); status.textContent = 'Looking at your photos…';
+      await wait(500); setStage(1);
+      await wait(1300); setStage(2); status.textContent = 'Finding faces…';
+      await wait(1700); setStage(3); status.textContent = 'Found 3 people';
+      await wait(1500);
+      for (let i = 0; i < pps.length && visible; i++) {
+        st.dataset.hl = pps[i].dataset.p; pps[i].classList.add('hl');
+        await wait(350); await type(names[i], names[i].dataset.name); await wait(1000);
+        pps[i].classList.remove('hl');
+      }
+      st.removeAttribute('data-hl'); setStage(4);
+      await wait(2600);
+    }
+    running = false;
+  };
+  new IntersectionObserver(([e]) => {
+    visible = e.isIntersecting;
+    if (visible && !running) run();
+  }, { threshold: 0.35 }).observe(st);
+})();
+
+// How it works: light up the steps one after another while on screen
+(() => {
+  const wrap = document.querySelector('#how .steps');
+  if (!wrap || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const steps = [...wrap.querySelectorAll('.step')];
+  const dur = 3400; let idx = -1, timer = null;
+  const next = () => {
+    idx = (idx + 1) % steps.length;
+    steps.forEach((s, i) => s.classList.toggle('active', i === idx));
+  };
+  steps.forEach((s, i) => s.addEventListener('mouseenter', () => {
+    clearInterval(timer); timer = null; idx = i - 1; next();
+  }));
+  wrap.addEventListener('mouseleave', () => { if (!timer && wrap.classList.contains('playing')) timer = setInterval(next, dur); });
+  new IntersectionObserver(([e]) => {
+    if (e.isIntersecting) {
+      if (timer) return;
+      wrap.classList.add('playing'); wrap.style.setProperty('--dur', dur + 'ms');
+      idx = -1; next(); timer = setInterval(next, dur);
+    } else { clearInterval(timer); timer = null; }
+  }, { threshold: 0.4 }).observe(wrap);
+})();
