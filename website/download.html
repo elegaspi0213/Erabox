@@ -32,7 +32,9 @@
     <a class="btn btn-ghost" href="/">Back to the homepage</a>
   </div>
 </main>
-<script>setTimeout(() => { const f = document.createElement('iframe'); f.hidden = true; f.src = document.getElementById('dlLink').href; document.body.appendChild(f); }, 700);</script>
+<script src="/counter.js"></script>
+<script>if (window.eraboxRecordDownload) eraboxRecordDownload();
+setTimeout(() => { const f = document.createElement('iframe'); f.hidden = true; f.src = document.getElementById('dlLink').href; document.body.appendChild(f); }, 700);</script>
 <script src="/main.js" defer></script>
 </body>
 </html>
