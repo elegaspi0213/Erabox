@@ -553,6 +553,9 @@ function startQuick() {
   openViewer(0, true);
 }
 function closeViewer() {
+  // Stop converting the video that was open, so ffmpeg doesn't keep running in the background.
+  const cur = S.items[S.vIdx];
+  if (cur?.kind === 'video' && $('#vMedia .vconv, #vMedia .vlive')) api('video/' + cur.id + '/cancel', {}).catch(() => {});
   $('#viewer').hidden = true; S.quick = false; $('#vMedia').innerHTML = '';
   if (S.dirty) { S.dirty = false; refreshAll(); }
 }
@@ -602,7 +605,7 @@ async function prepareNext(it) {
   const i = S.items.findIndex(x => x.id === it.id), n = S.items[i + 1];
   if (!n || n.kind !== 'video' || HEVC_OK) return;
   const info = await api('video/' + n.id).catch(() => null);
-  if (info?.hevc && info.can_convert && !info.ready && !info.state) api('video/' + n.id + '/convert', {}).catch(() => {});
+  if (info?.hevc && info.can_convert && !info.ready && info.state !== 'running') api('video/' + n.id + '/convert', { prepare: 1 }).catch(() => {});
 }
 function playConverted(m, it) {
   prepareNext(it);

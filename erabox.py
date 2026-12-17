@@ -34,7 +34,7 @@ from phone_usb import UsbImport
 from video import Playback
 
 APP_NAME = "Erabox"
-APP_VERSION = "2.5.3"
+APP_VERSION = "2.5.4"
 LAN_PORT = 8765
 CHUNK = 1024 * 1024
 
@@ -371,7 +371,9 @@ class AppServer:
             if not vpath or kind != "video":
                 raise KeyError(path)
             if len(parts) > 2 and parts[2] == "convert":
-                self.playback.start(int(parts[1]), vpath)
+                self.playback.start(int(parts[1]), vpath, prepare=bool(body.get("prepare")))
+            elif len(parts) > 2 and parts[2] == "cancel":
+                self.playback.cancel(int(parts[1]))
             return self.playback.info(int(parts[1]), vpath)
         if path == "duplicates":
             return {"groups": L.duplicates()}
