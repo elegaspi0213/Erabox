@@ -213,8 +213,8 @@ details .ans{overflow:hidden}
 .foot p{margin:0;font-size:14px;width:100%}
 
 /* reveal */
-.reveal{opacity:0;transform:translateY(28px);filter:blur(6px);transition:opacity .9s var(--ease) var(--d,0s),transform .9s var(--ease) var(--d,0s),filter .9s var(--ease) var(--d,0s)}
-.reveal.in{opacity:1;transform:none;filter:none}
+.js .reveal{opacity:0;transform:translateY(28px);filter:blur(6px);transition:opacity .9s var(--ease) var(--d,0s),transform .9s var(--ease) var(--d,0s),filter .9s var(--ease) var(--d,0s)}
+.js .reveal.in{opacity:1;transform:none;filter:none}
 .tilt.reveal.in{transform:perspective(1400px) rotateY(-8deg) rotateX(4deg)}
 .tilt.reveal.in:hover{transform:perspective(1400px) rotateY(0) rotateX(0)}
 .no-js .reveal{opacity:1;transform:none;filter:none}
@@ -251,7 +251,7 @@ details .ans{overflow:hidden}
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation:none!important;transition-duration:.01ms!important}
   html{scroll-behavior:auto}
-  .reveal{opacity:1;transform:none;filter:none}
+  .js .reveal{opacity:1;transform:none;filter:none}
 }
 
 /* star cursor trail */
