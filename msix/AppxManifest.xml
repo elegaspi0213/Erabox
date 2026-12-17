@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Erabox MSIX package for the Microsoft Store. build_msix.py fills in the {{...}} values.
+  Identity Name / Publisher / PublisherDisplayName must match Partner Center
+  (Product > Product identity). Store packages need the 4th version number to be 0.
+-->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+  xmlns:desktop2="http://schemas.microsoft.com/appx/manifest/desktop/windows10/2"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap10 desktop desktop2 rescap">
+
+  <Identity Name="{{IDENTITY_NAME}}" Publisher="{{PUBLISHER}}" Version="{{VERSION}}.0" ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>Erabox</DisplayName>
+    <PublisherDisplayName>{{PUBLISHER_DISPLAY_NAME}}</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+    <Description>Organize your photos by year and month, and move them from your iPhone to your PC.</Description>
+  </Properties>
+
+  <!-- 19041 = Windows 10 version 2004, needed for uap10:Parameters below. -->
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+
+  <Applications>
+    <Application Id="Erabox" Executable="Erabox.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="Erabox" Description="Erabox photo organizer"
+        BackgroundColor="transparent" Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png">
+        <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" Square71x71Logo="Assets\SmallTile.png"
+          Square310x310Logo="Assets\LargeTile.png" />
+      </uap:VisualElements>
+    </Application>
+
+    <!-- "Start Erabox when I sign in": a hidden second entry that starts Erabox minimized.
+         Off by default; people turn it on in Settings > Apps > Startup (or Task Manager). -->
+    <Application Id="EraboxAtSignIn" Executable="Erabox.exe" EntryPoint="Windows.FullTrustApplication"
+      uap10:Parameters="--minimized">
+      <uap:VisualElements DisplayName="Erabox" Description="Starts Erabox minimized when you sign in"
+        BackgroundColor="transparent" Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png" AppListEntry="none" />
+      <Extensions>
+        <desktop:Extension Category="windows.startupTask" Executable="Erabox.exe" EntryPoint="Windows.FullTrustApplication">
+          <desktop:StartupTask TaskId="EraboxAtSignIn" Enabled="false" DisplayName="Erabox" />
+        </desktop:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <Capability Name="internetClient" />
+    <Capability Name="privateNetworkClientServer" />
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+  <!-- Same as the .exe installer's netsh rule: phones on PRIVATE Wi-Fi can reach the
+       upload page (Erabox tries ports 8765 to 8784). Windows removes it on uninstall. -->
+  <Extensions>
+    <desktop2:Extension Category="windows.firewallRules">
+      <desktop2:FirewallRules Executable="Erabox.exe">
+        <desktop2:Rule Direction="in" IPProtocol="TCP" Profile="private" LocalPortMin="8765" LocalPortMax="8784" />
+      </desktop2:FirewallRules>
+    </desktop2:Extension>
+  </Extensions>
+</Package>

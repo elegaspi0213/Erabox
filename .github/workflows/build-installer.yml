@@ -108,6 +108,55 @@ jobs:
           name: Erabox-Setup
           path: installer/Output/*.exe
 
+      # Microsoft Store package (see msix/README.md). The identity comes from repository
+      # variables (Settings > Secrets and variables > Actions > Variables) copied from
+      # Partner Center > Product identity. Unsigned: the Store signs it.
+      - name: Build Microsoft Store package (MSIX)
+        shell: pwsh
+        env:
+          MSIX_IDENTITY_NAME: ${{ vars.MSIX_IDENTITY_NAME }}
+          MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER }}
+          MSIX_PUBLISHER_DISPLAY_NAME: ${{ vars.MSIX_PUBLISHER_DISPLAY_NAME }}
+        run: |
+          python msix/build_msix.py --version "${{ steps.rel.outputs.version }}"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # A copy signed with a throwaway certificate, so the package can be tried on a PC before
+      # it goes to the Store (trust the .cer first: see msix/README.md). Never upload this copy.
+      - name: Sign a test copy of the MSIX
+        shell: pwsh
+        env:
+          MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER }}
+        run: |
+          $ver = "${{ steps.rel.outputs.version }}"
+          $pub = if ($env:MSIX_PUBLISHER) { $env:MSIX_PUBLISHER } else { "CN=Erabox Test" }
+          $cert = New-SelfSignedCertificate -Type Custom -Subject $pub -KeyUsage DigitalSignature `
+            -FriendlyName "Erabox test package" -CertStoreLocation Cert:\CurrentUser\My `
+            -NotAfter (Get-Date).AddMonths(6) `
+            -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3", "2.5.29.19={text}")
+          $plain = [guid]::NewGuid().ToString()
+          $pw = ConvertTo-SecureString -String $plain -Force -AsPlainText
+          New-Item -ItemType Directory -Force msix-test | Out-Null
+          Export-PfxCertificate -Cert $cert -FilePath "$env:RUNNER_TEMP\erabox-test.pfx" -Password $pw | Out-Null
+          Export-Certificate -Cert $cert -FilePath msix-test\Erabox-test-certificate.cer | Out-Null
+          Copy-Item "installer\Output\Erabox-$ver.msix" "msix-test\Erabox-$ver-test.msix"
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\signtool.exe" |
+            Sort-Object FullName | Select-Object -Last 1
+          & $signtool.FullName sign /fd SHA256 /f "$env:RUNNER_TEMP\erabox-test.pfx" /p $plain "msix-test\Erabox-$ver-test.msix"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Remove-Item "$env:RUNNER_TEMP\erabox-test.pfx"
+          Copy-Item msix\README.md msix-test\README.md
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Erabox-Store-MSIX
+          path: installer/Output/*.msix
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Erabox-MSIX-test
+          path: msix-test/*
+
       # On a push to main this also creates the tag on the pushed commit. A tag made with the
       # workflow token doesn't start another run, so the installer isn't built twice.
       - name: Publish release
