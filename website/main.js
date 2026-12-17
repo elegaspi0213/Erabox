@@ -36,7 +36,7 @@
       else setTimeout(() => {
         const t0 = performance.now(), dur = 2600;
         const step = now => {
-          const p = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - p, 2);
+          const p = Math.max(0, Math.min(1, (now - t0) / dur)), e = 1 - Math.pow(1 - p, 2);
           fill.style.width = (e * 100).toFixed(1) + '%';
           txt.textContent = `${Math.round(e * total).toLocaleString()} / 1,284`;
           if (p < 1) requestAnimationFrame(step); else done();
@@ -110,7 +110,7 @@
       if (reduce || to === 0) { el.textContent = to + suf; continue; }
       const t0 = performance.now(), dur = 1400;
       const step = now => {
-        const p = Math.min(1, (now - t0) / dur), v = Math.round(to * (1 - Math.pow(1 - p, 3)));
+        const p = Math.max(0, Math.min(1, (now - t0) / dur)), v = Math.round(to * (1 - Math.pow(1 - p, 3)));
         el.textContent = v + suf;
         if (p < 1) requestAnimationFrame(step);
       };
