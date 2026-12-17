@@ -33,7 +33,7 @@ from library import Library
 from phone_usb import UsbImport
 
 APP_NAME = "Erabox"
-APP_VERSION = "2.4.6"
+APP_VERSION = "2.4.7"
 LAN_PORT = 8765
 CHUNK = 1024 * 1024
 

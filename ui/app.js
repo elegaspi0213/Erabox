@@ -671,6 +671,7 @@ function drawUsb(force) {
       <li>Click <b>Find my phone</b>.</li></ol>
       <div class="small"><b>Tips for iPhone.</b> For the quickest, full-quality copy, set <b>Settings → Photos → Transfer to Mac or PC</b> to <b>Keep Originals</b>.
       If Windows doesn't see the iPhone, install the free <b>Apple Devices</b> app from the Microsoft Store, then plug it in again.
+      While it copies, close any File Explorer window showing the phone, and the Photos and Apple Devices apps, so they don't hold the phone.
       Only photos that are actually stored on the phone show up. Photos kept only in iCloud (with Optimize iPhone Storage) stay in iCloud.</div>`;
     btns.innerHTML = `<button id="uClose">Close</button><button class="primary" id="uScan">Find my phone</button>`;
     $('#uClose').onclick = () => closeModal();

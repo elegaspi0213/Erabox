@@ -156,7 +156,7 @@ if ($Mode -eq 'copy') {
     $done = @{}; $order = New-Object System.Collections.ArrayList; $lastLen = @{}
     $since = Get-Date
     while ($true) {
-      Start-Sleep -Milliseconds 150
+      Start-Sleep -Milliseconds 40
       $files = @(Get-ChildItem -LiteralPath $dest -File -ErrorAction SilentlyContinue)
       foreach ($f in $files) { if (-not $order.Contains($f.Name)) { [void]$order.Add($f.Name); $since = Get-Date } }
       foreach ($f in $files) {
@@ -179,7 +179,7 @@ if ($Mode -eq 'copy') {
         }
         $newest = ($order[$order.Count - 1] -eq $f.Name)
         $full = ($null -ne $i) -and ($len -ge [int64]$job.items[$i].size)
-        $still = ((Get-Date) - $since).TotalSeconds -gt 3
+        $still = ((Get-Date) - $since).TotalSeconds -gt 0.6
         if ($len -le 0 -or -not ((-not $newest) -or $full -or $still)) { continue }
         try { $fs = [IO.File]::Open($f.FullName, 'Open', 'Read', 'None'); $fs.Close() } catch { continue }
         $done[$f.Name] = $i
@@ -189,7 +189,8 @@ if ($Mode -eq 'copy') {
       }
       $got = @($done.Values | Where-Object { $_ -ge 0 }).Count
       if ($got -ge $idxs.Count) { break }
-      if (((Get-Date) - $since).TotalSeconds -gt 300) {
+      $limit = $(if ($order.Count -eq 0) { 90 } else { 300 })  # nothing arrived at all: give up sooner
+      if (((Get-Date) - $since).TotalSeconds -gt $limit) {
         foreach ($i in $idxs) { if (-not $done.ContainsValue($i)) { Emit @{ t = 'error'; i = $i; msg = 'Copy stalled. Is the phone still unlocked and plugged in?' } } }
         break
       }
@@ -425,7 +426,9 @@ class UsbImport:
             want.setdefault(f"{f['dev']}|{f['dir']}", set()).add(f["name"])
         for f in self.files:
             have.setdefault(f"{f['dev']}|{f['dir']}", set()).add(f["name"])
-        whole = [k for k, names in want.items() if names == have.get(k)]
+        # Off for now: a whole-folder copy made Windows show "The requested resource is in use" on a
+        # real iPhone (2.4.5). File by file works; the PowerShell side still supports it if needed.
+        whole = []
         job.write_text(json.dumps({"dest": str(staging), "whole": whole, "items": [
             {k: f[k] for k in ("dev", "dir", "name", "size")} for f in todo]}), encoding="utf-8")
         seen = set()
