@@ -97,6 +97,7 @@ function closeModal(result) {
   $('#modal').hidden = true;
   $('#modalCard').innerHTML = '';
   S.recv = null; S.usb = null;
+  if (S.status) renderUsbChip();
   const f = modalClose; modalClose = null;
   if (f) f(result);
 }
@@ -189,13 +190,22 @@ function renderIndexing() {
   el.innerHTML = `Indexing ${p.done.toLocaleString()} / ${p.total.toLocaleString()}…<div class="bar"><i style="width:${(p.done / p.total * 100).toFixed(1)}%"></i></div>`;
 }
 
+function renderUsbChip() {
+  const u = S.status.usb, el = $('#usbChip');
+  if (!el) return;
+  if (!u || u.stage !== 'copying' || S.usb) { el.hidden = true; return; }
+  el.hidden = false;
+  const pct = u.bytes ? u.copied_bytes / u.bytes * 100 : 0;
+  el.innerHTML = `<span>${I.phone}Copying from phone ${(u.copied + u.failed).toLocaleString()} / ${u.total.toLocaleString()}</span><div class="ubar"><i style="width:${pct.toFixed(1)}%"></i></div>`;
+}
+$('#usbChip').onclick = () => openUsb();
 async function poll() {
   try {
     const st = await api('status');
     const first = !S.status;
     S.status = st;
     if (first) applyTheme(st.theme, false);
-    renderNav(); renderIndexing(); renderStorageCard();
+    renderNav(); renderIndexing(); renderStorageCard(); renderUsbChip();
     if (S.recv) drawReceive();
     if (S.usb) drawUsb();
     if (S.view === 'drive' && $('#viewer').hidden) renderPage();
@@ -639,6 +649,7 @@ async function drawReceive() {
 function openUsb() {
   openModal(`<h2>Import from your phone with a USB cable</h2><div id="usbBody"></div><div class="mbtns" id="usbBtns"></div>`, 'wide');
   S.usb = { sel: null, open: new Set(), drawn: '' };
+  renderUsbChip();
   drawUsb();
 }
 const monthName = m => m === 'unknown' ? 'Unknown date' : F_MONTH.format(new Date(+m.slice(0, 4), +m.slice(5, 7) - 1, 1));
@@ -729,7 +740,7 @@ function drawUsb(force) {
     const left = rate ? (st.bytes - st.copied_bytes) / rate : 0;
     const fmtLeft = t => t < 90 ? 'about a minute' : t < 5400 ? `about ${Math.round(t / 60)} minutes` : `about ${(t / 3600).toFixed(1)} hours`;
     body.innerHTML = `<p><b>Copying ${(st.copied + st.failed).toLocaleString()} of ${st.total.toLocaleString()}</b> · ${fmtSize(st.copied_bytes)} of ${fmtSize(st.bytes)}${rate ? ` · ${fmtSize(rate)}/s · ${fmtLeft(left)} left` : ''}${st.failed ? ` · <span class="bad">${st.failed} failed</span>` : ''}</p>
-      <div class="bar ubar"><i style="width:${pct.toFixed(1)}%"></i></div>
+      <div class="ubar"><i style="width:${pct.toFixed(1)}%"></i></div>
       <div class="small">${st.current ? 'Now: ' + esc(st.current) + '. ' : ''}Keep the phone plugged in and unlocked. You can keep using Erabox. New photos show up in your library as they arrive.</div>`;
     if (U.drawn !== sig) { U.drawn = sig; btns.innerHTML = `<button id="uHide">Hide</button><button id="uCancel">Stop</button>`;
       $('#uHide').onclick = () => closeModal();
