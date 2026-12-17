@@ -30,9 +30,10 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from cloud import AuthLost, CloudError, Drive
 from library import Library
+from usb import UsbImport
 
 APP_NAME = "Erabox"
-APP_VERSION = "2.3.3"
+APP_VERSION = "2.4.0"
 LAN_PORT = 8765
 CHUNK = 1024 * 1024
 
@@ -296,8 +297,9 @@ def _phone_handler(srv: PhoneServer):
 # Gallery app server (127.0.0.1 only, key-protected)
 # --------------------------------------------------------------------------- #
 class AppServer:
-    def __init__(self, lib: Library, phone: PhoneServer, settings: dict, drive: Drive):
+    def __init__(self, lib: Library, phone: PhoneServer, settings: dict, drive: Drive, usb=None):
         self.lib = lib
+        self.usb = usb
         self.phone = phone
         self.drive = drive
         self.settings = settings
@@ -338,6 +340,7 @@ class AppServer:
             "counts": self.lib.counts(),
             "albums": self.lib.albums(),
             "folders": self.lib.folders(),
+            "usb": self.usb.public() if self.usb else None,
             "phone": {**self.phone.state, "url": self.phone.url(ip), "ip": ip, "ips": ips,
                       "save_dir": str(self.phone.save_dir)},
         }
@@ -459,6 +462,18 @@ class AppServer:
             return {"ok": True}
         if path == "drive/auto":
             self.drive.set_auto(body.get("value", True))
+            return {"ok": True}
+        if path == "usb/scan":
+            self.usb.scan()
+            return {"ok": True}
+        if path == "usb/start":
+            self.usb.start(body.get("months", []), bool(body.get("again")))
+            return {"ok": True}
+        if path == "usb/cancel":
+            self.usb.cancel()
+            return {"ok": True}
+        if path == "usb/reset":
+            self.usb.reset()
             return {"ok": True}
         if path == "phone/newlink":
             self.phone.token = secrets.token_urlsafe(6)
@@ -700,7 +715,8 @@ def main():
     phone.start()
     drive = Drive(lib, data_dir(), settings, lambda: save_settings(settings))
     lib.on_new = drive.on_new
-    app = AppServer(lib, phone, settings, drive)
+    usb = UsbImport(data_dir(), lambda: phone.save_dir, lambda p: lib.add_file(p, "phone"), safe_name)
+    app = AppServer(lib, phone, settings, drive, usb)
     app.start()
     app.persist()
     url = app.url()

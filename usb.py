@@ -1,0 +1,397 @@
+"""
+Import photos from a phone plugged into this PC with a USB cable (Windows).
+
+Why: when photos are picked in Safari on an iPhone, iOS first copies every one
+into temporary storage on the phone. With hundreds of photos on a nearly full
+phone that runs out of space and iOS silently cancels the whole pick. Reading
+the phone over USB needs no free space on the phone and has no picker.
+
+How: Windows shows a connected iPhone (or Android phone in File transfer mode)
+under "This PC" as a portable device with a DCIM folder. There's no drive
+letter, so we use the Windows Shell (Shell.Application) through PowerShell,
+which every Windows 10/11 PC has: no extra Python packages needed.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+from library import IMAGE_EXT, VIDEO_EXT
+
+PS_SCRIPT = r"""
+param([string]$Mode, [string]$JobFile)
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
+function Emit($o) { [Console]::Out.WriteLine(($o | ConvertTo-Json -Compress -Depth 4)); [Console]::Out.Flush() }
+function Prop($item, $name) { try { return $item.ExtendedProperty($name) } catch { return $null } }
+
+$sh = New-Object -ComObject Shell.Application
+
+# Every portable device under This PC that has a storage with a DCIM folder.
+function Get-Dcims {
+  $list = New-Object System.Collections.ArrayList
+  foreach ($dev in @($sh.NameSpace(17).Items())) {
+    if ($dev.IsFileSystem) { continue }
+    $df = $null; try { $df = $dev.GetFolder } catch {}
+    if ($null -eq $df) { continue }
+    $hasStore = $false
+    foreach ($store in @($df.Items())) {
+      if (-not $store.IsFolder) { continue }
+      $sf = $null; try { $sf = $store.GetFolder } catch {}
+      if ($null -eq $sf) { continue }
+      $hasStore = $true
+      foreach ($x in @($sf.Items())) {
+        if ($x.IsFolder -and $x.Name -eq 'DCIM') { [void]$list.Add(@{ dev = $dev.Name; folder = $x.GetFolder }) }
+      }
+    }
+    if (-not $hasStore -and $Mode -eq 'list') { Emit @{ t = 'locked'; dev = $dev.Name } }
+  }
+  return ,$list
+}
+
+# Name is the display name, which drops the extension when Explorer hides extensions.
+function File-Name($f) {
+  $n = [string]$f.Name
+  if ($n -notmatch '\.[A-Za-z0-9]{2,5}$') {
+    $x = Prop $f 'System.FileName'
+    if ($x) { $n = [string]$x }
+    else { $e = Prop $f 'System.FileExtension'; if ($e) { $n = $n + [string]$e } }
+  }
+  return $n
+}
+
+if ($Mode -eq 'list') {
+  $dcims = Get-Dcims
+  foreach ($d in $dcims) {
+    Emit @{ t = 'device'; dev = $d.dev }
+    foreach ($sub in @($d.folder.Items())) {
+      if (-not $sub.IsFolder) { continue }
+      foreach ($f in @($sub.GetFolder.Items())) {
+        if ($f.IsFolder) { continue }
+        $size = 0; try { $size = [int64]$f.Size } catch {}
+        if (-not $size) { $s2 = Prop $f 'System.Size'; if ($s2) { $size = [int64]$s2 } }
+        $dm = $null; try { $dm = [datetime]$f.ModifyDate } catch {}
+        if (-not ($dm -is [datetime]) -or $dm.Year -lt 1990) { $dm = Prop $f 'System.DateModified' }
+        $date = $null; $ts = $null
+        if ($dm -is [datetime] -and $dm.Year -gt 1990) { $date = $dm.ToString('yyyy-MM-dd'); $ts = ([DateTimeOffset]$dm).ToUnixTimeSeconds() }
+        Emit @{ t = 'file'; dev = $d.dev; dir = $sub.Name; name = (File-Name $f); size = $size; date = $date; ts = $ts }
+      }
+    }
+  }
+  Emit @{ t = 'end' }
+  exit 0
+}
+
+if ($Mode -eq 'copy') {
+  $job = Get-Content -Raw -Encoding UTF8 $JobFile | ConvertFrom-Json
+  $dcims = Get-Dcims
+  $index = @{}   # "dev|dir" -> @{ filename -> FolderItem }
+  for ($i = 0; $i -lt $job.items.Count; $i++) {
+    $it = $job.items[$i]
+    try {
+      $d = $dcims | Where-Object { $_.dev -eq $it.dev } | Select-Object -First 1
+      if ($null -eq $d) { throw 'Phone not found. Is it still plugged in and unlocked?' }
+      $key = $it.dev + '|' + $it.dir
+      if (-not $index.ContainsKey($key)) {
+        $map = @{}
+        foreach ($sub in @($d.folder.Items())) {
+          if ($sub.IsFolder -and $sub.Name -eq $it.dir) {
+            foreach ($f in @($sub.GetFolder.Items())) { if (-not $f.IsFolder) { $map[(File-Name $f)] = $f } }
+          }
+        }
+        $index[$key] = $map
+      }
+      $src = $index[$key][$it.name]
+      if ($null -eq $src) { throw 'This file is no longer on the phone.' }
+      $dest = Join-Path $job.dest ([string]$i)
+      New-Item -ItemType Directory -Force -Path $dest | Out-Null
+      $target = Join-Path $dest $it.name
+      Emit @{ t = 'start'; i = $i }
+      # 4 no progress window, 16 yes to all, 512 no folder prompt, 1024 no error window
+      $sh.NameSpace($dest).CopyHere($src, 1556)
+      $last = -1; $since = Get-Date
+      while ($true) {
+        Start-Sleep -Milliseconds 250
+        $got = Get-ChildItem -LiteralPath $dest -File -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($got) {
+          $len = $got.Length
+          if ($len -ne $last) { $last = $len; $since = Get-Date }
+          # Done when it's full size, or (if the phone converted it, e.g. HEIC to JPG) when it stopped
+          # growing. Either way the copy must have let go of the file.
+          $stable = ((Get-Date) - $since).TotalSeconds -gt 3
+          if ($len -gt 0 -and ($len -ge [int64]$it.size -or $stable)) {
+            try { $fs = [IO.File]::Open($got.FullName, 'Open', 'Read', 'None'); $fs.Close(); Emit @{ t = 'done'; i = $i; path = $got.FullName }; break } catch {}
+          }
+        }
+        if (((Get-Date) - $since).TotalSeconds -gt 300) { throw 'Copy stalled. Is the phone still unlocked and plugged in?' }
+      }
+    } catch {
+      Emit @{ t = 'error'; i = $i; msg = [string]$_.Exception.Message }
+    }
+  }
+  Emit @{ t = 'end' }
+  exit 0
+}
+"""
+
+MONTH_DIR = re.compile(r"^(\d{4})(\d{2})")  # iPhone DCIM folders look like 202307__
+
+
+def _month(f):
+    m = MONTH_DIR.match(f.get("dir") or "")
+    if m and 1990 <= int(m.group(1)) <= 2100 and 1 <= int(m.group(2)) <= 12:
+        return f"{m.group(1)}-{m.group(2)}"
+    d = f.get("date") or ""
+    if re.match(r"^\d{4}-\d{2}", d):
+        return d[:7]
+    return "unknown"
+
+
+def _key(f):
+    return f"{f['dev']}|{f['dir']}|{f['name']}|{f['size']}"
+
+
+def unique_path(folder: Path, name: str) -> Path:
+    final = folder / name
+    stem, suffix, i = final.stem, final.suffix, 1
+    while final.exists():
+        final = folder / f"{stem} ({i}){suffix}"
+        i += 1
+    return final
+
+
+class UsbImport:
+    def __init__(self, data_dir: Path, get_save_dir, on_saved, safe_name=lambda n: n):
+        self.data_dir = Path(data_dir)
+        self.get_save_dir = get_save_dir
+        self.on_saved = on_saved
+        self.safe_name = safe_name
+        self.lock = threading.Lock()
+        self.proc = None
+        self.files = []
+        self.cancelled = False
+        self.state = {"stage": "idle"}
+        self.registry_file = self.data_dir / "usb_imported.json"
+        try:
+            self.imported = set(json.loads(self.registry_file.read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            self.imported = set()
+
+    # ---- process plumbing (replaceable in tests) -----------------------
+    def command(self, mode, job_file=""):
+        script = self.data_dir / "usb-import.ps1"
+        script.write_text(PS_SCRIPT, encoding="utf-8-sig")
+        return ["powershell.exe", "-NoProfile", "-NonInteractive", "-STA", "-ExecutionPolicy", "Bypass",
+                "-File", str(script), mode, job_file]
+
+    def _spawn(self, mode, job_file=""):
+        flags = 0x08000000 if sys.platform == "win32" else 0  # CREATE_NO_WINDOW
+        return subprocess.Popen(self.command(mode, job_file), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                stdin=subprocess.DEVNULL, creationflags=flags)
+
+    def _lines(self, proc):
+        for raw in proc.stdout:
+            line = raw.decode("utf-8", "replace").strip()
+            if not line.startswith("{"):
+                continue
+            try:
+                yield json.loads(line)
+            except ValueError:
+                continue
+
+    def _save_registry(self):
+        try:
+            tmp = self.registry_file.with_suffix(".tmp")
+            tmp.write_text(json.dumps(sorted(self.imported)), encoding="utf-8")
+            os.replace(tmp, self.registry_file)
+        except OSError:
+            pass
+
+    # ---- public API -----------------------------------------------------
+    def public(self):
+        with self.lock:
+            return dict(self.state)
+
+    def busy(self):
+        return self.state["stage"] in ("scanning", "copying")
+
+    def scan(self):
+        if self.busy():
+            return
+        if sys.platform != "win32" and type(self).command is UsbImport.command:
+            self.state = {"stage": "error", "error": "USB import works on Windows only."}
+            return
+        self.state = {"stage": "scanning", "found": 0}
+        self.cancelled = False
+        threading.Thread(target=self._scan, daemon=True).start()
+
+    def _scan(self):
+        files, devices, locked = [], [], []
+        try:
+            self.proc = proc = self._spawn("list")
+            for ev in self._lines(proc):
+                t = ev.get("t")
+                if t == "device" and ev.get("dev") not in devices:
+                    devices.append(ev["dev"])
+                elif t == "locked":
+                    locked.append(ev.get("dev") or "Phone")
+                elif t == "file":
+                    ext = os.path.splitext(ev.get("name") or "")[1].lower()
+                    if ext in IMAGE_EXT or ext in VIDEO_EXT:
+                        ev["size"] = int(ev.get("size") or 0)
+                        ev["kind"] = "video" if ext in VIDEO_EXT else "photo"
+                        files.append(ev)
+                        if len(files) % 25 == 0:
+                            with self.lock:
+                                self.state["found"] = len(files)
+            err = proc.stderr.read().decode("utf-8", "replace").strip()
+            proc.wait()
+        except FileNotFoundError:
+            self.state = {"stage": "error", "error": "Windows PowerShell wasn't found on this PC."}
+            return
+        except Exception as e:  # noqa: BLE001
+            self.state = {"stage": "error", "error": str(e)}
+            return
+        finally:
+            self.proc = None
+        if self.cancelled:
+            self.state = {"stage": "idle"}
+            return
+        if not devices:
+            if locked:
+                msg = (f"Found {locked[0]}, but can't see its photos. Unlock the phone and tap Trust "
+                       "(or Allow), then try again.")
+            elif err:
+                msg = "Couldn't read the phone: " + err.splitlines()[-1][:300]
+            else:
+                msg = "No phone found. Plug it in with a cable, unlock it and tap Trust, then try again."
+            self.state = {"stage": "error", "error": msg, "locked": bool(locked)}
+            return
+        for f in files:
+            f["month"] = _month(f)
+            f["imported"] = _key(f) in self.imported
+        groups = {}
+        for f in files:
+            g = groups.setdefault(f["month"], {"month": f["month"], "count": 0, "bytes": 0,
+                                               "new": 0, "new_bytes": 0, "videos": 0})
+            g["count"] += 1
+            g["bytes"] += f["size"]
+            g["videos"] += f["kind"] == "video"
+            if not f["imported"]:
+                g["new"] += 1
+                g["new_bytes"] += f["size"]
+        self.files = files
+        self.state = {"stage": "ready", "devices": devices, "total": len(files),
+                      "groups": sorted(groups.values(), key=lambda g: g["month"], reverse=True)}
+
+    def start(self, months, include_imported=False):
+        if self.busy():
+            raise ValueError("An import is already running.")
+        months = set(months or [])
+        todo = [f for f in self.files if f["month"] in months and (include_imported or not f["imported"])]
+        if not todo:
+            raise ValueError("Nothing new to import in the months you picked.")
+        save_dir = Path(self.get_save_dir())
+        save_dir.mkdir(parents=True, exist_ok=True)
+        need = sum(f["size"] for f in todo)
+        try:
+            free = __import__("shutil").disk_usage(save_dir).free
+            if free < need + 200 * 1024 * 1024:
+                raise ValueError(f"Not enough space on this PC: need {need / 1e9:.1f} GB, "
+                                 f"{free / 1e9:.1f} GB free.")
+        except OSError:
+            pass
+        self.cancelled = False
+        self.state = {"stage": "copying", "total": len(todo), "bytes": need, "copied": 0,
+                      "copied_bytes": 0, "failed": 0, "current": "", "errors": []}
+        threading.Thread(target=self._copy, args=(todo, save_dir), daemon=True).start()
+
+    def _copy(self, todo, save_dir):
+        staging = Path(tempfile.mkdtemp(prefix=".erabox-usb-", dir=save_dir))
+        job = staging / "job.json"
+        job.write_text(json.dumps({"dest": str(staging), "items": [
+            {k: f[k] for k in ("dev", "dir", "name", "size")} for f in todo]}), encoding="utf-8")
+        seen = set()
+        try:
+            self.proc = proc = self._spawn("copy", str(job))
+            for ev in self._lines(proc):
+                t, i = ev.get("t"), ev.get("i")
+                if not isinstance(i, int) or not 0 <= i < len(todo):
+                    continue
+                f = todo[i]
+                if t == "start":
+                    with self.lock:
+                        self.state["current"] = f["name"]
+                elif t == "done":
+                    seen.add(i)
+                    self._place(Path(ev.get("path", "")), f, save_dir)
+                elif t == "error":
+                    seen.add(i)
+                    with self.lock:
+                        self.state["failed"] += 1
+                        if len(self.state["errors"]) < 20:
+                            self.state["errors"].append(f"{f['name']}: {ev.get('msg', 'failed')}")
+            err = proc.stderr.read().decode("utf-8", "replace").strip()
+            proc.wait()
+        except Exception as e:  # noqa: BLE001
+            err = str(e)
+        finally:
+            self.proc = None
+            self._save_registry()
+            __import__("shutil").rmtree(staging, ignore_errors=True)
+        with self.lock:
+            missing = len(todo) - len(seen)
+            if self.cancelled:
+                self.state.update(stage="done", cancelled=True, current="")
+                return
+            if missing:
+                self.state["failed"] += missing
+                if err:
+                    self.state["errors"].append(err.splitlines()[-1][:300])
+            self.state.update(stage="done", current="")
+        # Mark the scan so a second import of the same months only brings new ones.
+        for f in todo:
+            f["imported"] = _key(f) in self.imported
+
+    def _place(self, tmp: Path, f, save_dir):
+        try:
+            # Use the copied file's own name: the phone may have converted it (IMG_1.HEIC -> IMG_1.JPG).
+            final = unique_path(save_dir, self.safe_name(tmp.name or f["name"]))
+            os.replace(tmp, final)
+            if f.get("ts"):
+                try:
+                    os.utime(final, (float(f["ts"]), float(f["ts"])))
+                except (ValueError, OSError, OverflowError):
+                    pass
+            self.imported.add(_key(f))
+            with self.lock:
+                self.state["copied"] += 1
+                self.state["copied_bytes"] += f["size"]
+            if len(self.imported) % 50 == 0:
+                self._save_registry()
+            self.on_saved(str(final))
+        except OSError as e:
+            with self.lock:
+                self.state["failed"] += 1
+                self.state["errors"].append(f"{f['name']}: {e}")
+
+    def cancel(self):
+        self.cancelled = True
+        p = self.proc
+        if p:
+            try:
+                p.kill()
+            except OSError:
+                pass
+        if self.state["stage"] == "scanning":
+            self.state = {"stage": "idle"}
+
+    def reset(self):
+        if not self.busy():
+            self.state = {"stage": "idle"}

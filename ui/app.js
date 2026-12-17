@@ -96,7 +96,7 @@ function openModal(html, cls = '') {
 function closeModal(result) {
   $('#modal').hidden = true;
   $('#modalCard').innerHTML = '';
-  S.recv = null;
+  S.recv = null; S.usb = null;
   const f = modalClose; modalClose = null;
   if (f) f(result);
 }
@@ -197,6 +197,7 @@ async function poll() {
     if (first) applyTheme(st.theme, false);
     renderNav(); renderIndexing(); renderStorageCard();
     if (S.recv) drawReceive();
+    if (S.usb) drawUsb();
     if (S.view === 'drive' && $('#viewer').hidden) renderPage();
     if (first) { S.version = st.version; await load(); }
     else if (st.version !== S.version) { S.version = st.version; S.stale = true; }
@@ -598,6 +599,7 @@ function openReceive() {
     <ol><li>Connect the phone to the <b>same Wi-Fi</b> as this PC.</li>
     <li>Scan the code with the camera (iPhone or Android).</li>
     <li>Tap <b>Choose photos &amp; videos</b> and pick from your gallery.</li></ol>
+    <div class="usbcta">${I.phone}<span><b>Moving hundreds of photos?</b> Use a USB cable instead. It's faster and needs no free space on the phone.</span><button class="primary" id="rUsb">Use a cable</button></div>
     <div class="urlrow"><input id="rUrl" readonly><button id="rCopy">Copy</button></div>
     <div class="rrow">Network <select id="rIp"></select><button class="ghost" id="rNew" title="Make a new link; the old one stops working">New link</button></div>
     <div class="rrow">Saving to <code id="rDir"></code><button class="ghost" id="rDir2">Change</button></div>
@@ -606,6 +608,7 @@ function openReceive() {
   </div></div><div class="mbtns"><button id="rDone">Done</button></div>`, 'wide');
   S.recv = { base: st.received, visits: st.visits, url: null };
   $('#rDone').onclick = () => closeModal();
+  $('#rUsb').onclick = () => openUsb();
   $('#rCopy').onclick = () => { navigator.clipboard?.writeText($('#rUrl').value); toast('Link copied'); };
   $('#rIp').onchange = e => safe(async () => { await api('phone/ip', { ip: e.target.value }); await poll1(); drawReceive(); });
   $('#rNew').onclick = () => safe(async () => { await api('phone/newlink', {}); await poll1(); drawReceive(); toast('New link made. Scan the new code.'); });
@@ -632,6 +635,113 @@ async function drawReceive() {
   else if (p.visits > R.visits) { st.className = 'rstate ok'; st.innerHTML = `<span class="pulse"></span>${esc(p.device || 'Phone')} connected. Choose photos on the phone.`; }
   else { st.className = 'rstate'; st.innerHTML = '<span class="pulse"></span>Waiting for your phone…'; }
 }
+/* ---------------- import over USB cable ---------------- */
+function openUsb() {
+  openModal(`<h2>Import from your phone with a USB cable</h2><div id="usbBody"></div><div class="mbtns" id="usbBtns"></div>`, 'wide');
+  S.usb = { sel: null, open: new Set(), drawn: '' };
+  drawUsb();
+}
+const monthName = m => m === 'unknown' ? 'Unknown date' : F_MONTH.format(new Date(+m.slice(0, 4), +m.slice(5, 7) - 1, 1));
+function usbPickSummary(groups) {
+  let n = 0, b = 0;
+  for (const g of groups) if (S.usb.sel.has(g.month)) { n += g.new; b += g.new_bytes; }
+  return { n, b };
+}
+function drawUsb(force) {
+  const U = S.usb, body = $('#usbBody'); if (!U || !body) return;
+  const st = S.status.usb || { stage: 'idle' };
+  const btns = $('#usbBtns');
+  const sig = st.stage + (st.stage === 'ready' ? st.total : '');
+  if (st.stage === 'idle') {
+    if (U.drawn === sig && !force) return; U.drawn = sig;
+    body.innerHTML = `<ol class="usbsteps">
+      <li>Plug your phone into this PC with its cable.</li>
+      <li>Unlock the phone. On iPhone tap <b>Trust</b> (and enter your passcode). On Android choose <b>File transfer</b>.</li>
+      <li>Click <b>Find my phone</b>.</li></ol>
+      <div class="small"><b>Tips for iPhone.</b> For the quickest, full-quality copy, set <b>Settings → Photos → Transfer to Mac or PC</b> to <b>Keep Originals</b>.
+      If Windows doesn't see the iPhone, install the free <b>Apple Devices</b> app from the Microsoft Store, then plug it in again.
+      Only photos that are actually stored on the phone show up. Photos kept only in iCloud (with Optimize iPhone Storage) stay in iCloud.</div>`;
+    btns.innerHTML = `<button id="uClose">Close</button><button class="primary" id="uScan">Find my phone</button>`;
+    $('#uClose').onclick = () => closeModal();
+    $('#uScan').onclick = () => safe(async () => { await api('usb/scan', {}); await poll1(); drawUsb(); });
+    return;
+  }
+  if (st.stage === 'scanning') {
+    body.innerHTML = `<div class="rstate"><span class="pulse"></span>Reading your phone… ${st.found ? plural(st.found, 'item') + ' found so far' : ''}</div>
+      <div class="small">Keep the phone unlocked. A phone with thousands of photos can take a minute.</div>`;
+    if (U.drawn !== sig) { U.drawn = sig; btns.innerHTML = `<button id="uCancel">Cancel</button>`; $('#uCancel').onclick = () => safe(async () => { await api('usb/cancel', {}); await poll1(); drawUsb(); }); }
+    return;
+  }
+  if (st.stage === 'error') {
+    if (U.drawn === sig + st.error && !force) return; U.drawn = sig + st.error;
+    body.innerHTML = `<div class="rstate bad">${esc(st.error)}</div>
+      <div class="small">Check that the cable is plugged in, the phone is unlocked, and you tapped <b>Trust</b> on the iPhone. If Windows still doesn't see an iPhone, install the free <b>Apple Devices</b> app from the Microsoft Store.</div>`;
+    btns.innerHTML = `<button id="uClose">Close</button><button class="primary" id="uScan">Try again</button>`;
+    $('#uClose').onclick = () => closeModal();
+    $('#uScan').onclick = () => safe(async () => { await api('usb/scan', {}); await poll1(); drawUsb(); });
+    return;
+  }
+  if (st.stage === 'ready') {
+    const groups = st.groups || [];
+    if (!U.sel) U.sel = new Set(groups.filter(g => g.new > 0).map(g => g.month));
+    if (U.drawn === sig && !force) return; U.drawn = sig;
+    const years = [];
+    for (const g of groups) {
+      const y = g.month === 'unknown' ? 'Unknown' : g.month.slice(0, 4);
+      let Y = years.find(x => x.y === y); if (!Y) { Y = { y, months: [] }; years.push(Y); }
+      Y.months.push(g);
+    }
+    const sum = (ms, k) => ms.reduce((a, g) => a + g[k], 0);
+    const allNew = groups.filter(g => g.new > 0);
+    const allOn = allNew.length && allNew.every(g => U.sel.has(g.month));
+    const box = (on, some) => `<span class="ucb ${on ? 'on' : some ? 'some' : ''}">${on ? I.check : ''}</span>`;
+    const { n, b } = usbPickSummary(groups);
+    body.innerHTML = `<p>${esc(st.devices.join(', '))}: ${st.total.toLocaleString()} photos and videos. Pick the years or months to copy to this PC.</p>
+      <div class="ulist">
+        <button class="urow uall" data-all>${box(allOn, allNew.some(g => U.sel.has(g.month)))}<span><b>Everything new</b></span><em>${plural(sum(groups, 'new'), 'item')} · ${fmtSize(sum(groups, 'new_bytes'))}</em></button>
+        ${years.map(Y => {
+          const yn = Y.months.filter(g => g.new > 0), on = yn.length && yn.every(g => U.sel.has(g.month)), some = yn.some(g => U.sel.has(g.month));
+          const open = U.open.has(Y.y);
+          return `<div class="uyear"><button class="urow" data-uyear="${Y.y}">${box(on, some)}<span><b>${esc(Y.y)}</b></span><em>${uCount(sum(Y.months, 'new'), sum(Y.months, 'count'))} · ${fmtSize(sum(Y.months, 'new_bytes'))}</em></button><button class="ghost utog" data-tog="${Y.y}" title="Show months">${open ? '▾' : '▸'}</button></div>
+            ${open ? Y.months.map(g => `<button class="urow umonth" data-umonth="${g.month}" ${g.new ? '' : 'disabled'}>${box(U.sel.has(g.month) && g.new, false)}<span>${esc(monthName(g.month))}</span><em>${uCount(g.new, g.count)}${g.videos ? ' · ' + plural(g.videos, 'video') : ''} · ${fmtSize(g.new_bytes)}</em></button>`).join('') : ''}`;
+        }).join('')}
+      </div>
+      <div class="small">Copies stay on your phone. Photos you already imported are skipped. After the import, check them in Erabox, then delete them on your phone to free up space (and empty <b>Recently Deleted</b> in Photos).</div>`;
+    btns.innerHTML = `<button id="uClose">Close</button><button class="ghost" id="uRescan">Read phone again</button><button class="primary" id="uGo" ${n ? '' : 'disabled'}>Import ${plural(n, 'item')} (${fmtSize(b)})</button>`;
+    $('#uClose').onclick = () => closeModal();
+    $('#uRescan').onclick = () => safe(async () => { U.sel = null; await api('usb/scan', {}); await poll1(); drawUsb(); });
+    $('#uGo').onclick = () => safe(async () => { await api('usb/start', { months: [...U.sel] }); await poll1(); drawUsb(); });
+    const toggle = (ms) => { const on = ms.every(m => U.sel.has(m)); ms.forEach(m => on ? U.sel.delete(m) : U.sel.add(m)); drawUsb(true); };
+    body.querySelector('[data-all]').onclick = () => toggle(allNew.map(g => g.month));
+    body.querySelectorAll('[data-uyear]').forEach(el => el.onclick = () => {
+      const Y = years.find(x => x.y === el.dataset.uyear); const ms = Y.months.filter(g => g.new > 0).map(g => g.month);
+      if (ms.length) toggle(ms);
+    });
+    body.querySelectorAll('[data-umonth]').forEach(el => el.onclick = () => toggle([el.dataset.umonth]));
+    body.querySelectorAll('[data-tog]').forEach(el => el.onclick = () => { const y = el.dataset.tog; U.open.has(y) ? U.open.delete(y) : U.open.add(y); drawUsb(true); });
+    return;
+  }
+  if (st.stage === 'copying') {
+    const pct = st.bytes ? st.copied_bytes / st.bytes * 100 : 0;
+    body.innerHTML = `<p><b>Copying ${(st.copied + st.failed).toLocaleString()} of ${st.total.toLocaleString()}</b> · ${fmtSize(st.copied_bytes)} of ${fmtSize(st.bytes)}${st.failed ? ` · <span class="bad">${st.failed} failed</span>` : ''}</p>
+      <div class="bar ubar"><i style="width:${pct.toFixed(1)}%"></i></div>
+      <div class="small">${st.current ? 'Now: ' + esc(st.current) + '. ' : ''}Keep the phone plugged in and unlocked. You can keep using Erabox. New photos show up in your library as they arrive.</div>`;
+    if (U.drawn !== sig) { U.drawn = sig; btns.innerHTML = `<button id="uHide">Hide</button><button id="uCancel">Stop</button>`;
+      $('#uHide').onclick = () => closeModal();
+      $('#uCancel').onclick = () => safe(async () => { await api('usb/cancel', {}); await poll1(); drawUsb(); }); }
+    return;
+  }
+  if (st.stage === 'done') {
+    const key = sig + st.copied + '/' + st.failed; if (U.drawn === key && !force) return; U.drawn = key;
+    body.innerHTML = `<div class="rstate ${st.copied ? 'ok' : 'bad'}">${st.copied ? I.check : ''} ${st.cancelled ? 'Stopped. ' : ''}Imported ${plural(st.copied, 'item')} (${fmtSize(st.copied_bytes)}).${st.failed ? ` ${st.failed} couldn't be copied.` : ''}</div>
+      ${st.errors && st.errors.length ? `<div class="small uerr">${st.errors.slice(0, 6).map(esc).join('<br>')}</div>` : ''}
+      <p style="margin-top:14px"><b>Free up space on your phone:</b> check the photos in Erabox (they're under <b>Recently added</b>), then delete them in the Photos app on your phone and empty <b>Recently Deleted</b>.</p>`;
+    btns.innerHTML = `<button id="uClose">Done</button><button class="primary" id="uMore">Import more</button>`;
+    $('#uClose').onclick = () => { api('usb/reset', {}).catch(() => {}); closeModal(); };
+    $('#uMore').onclick = () => safe(async () => { U.sel = null; await api('usb/scan', {}); await poll1(); drawUsb(); });
+  }
+}
+const uCount = (n, total) => n === total ? plural(n, 'item') : n ? `${n.toLocaleString()} new of ${total.toLocaleString()}` : `all ${total.toLocaleString()} imported`;
 function drawQR(canvas, m) {
   const ctx = canvas.getContext('2d'), size = canvas.width;
   ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, size, size);

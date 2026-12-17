@@ -8,7 +8,7 @@ helps you organize thousands of photos, and backs them up to Google Drive.
 ---
 
 ## For people using Erabox
-1. Download **Erabox-Setup-2.3.3.exe** and run it.
+1. Download **Erabox-Setup-2.4.0.exe** and run it.
 2. Click through the setup. It adds Start Menu and desktop shortcuts, allows Erabox through the
    firewall on private Wi-Fi, and can start Erabox with Windows if you tick that box.
 3. Uninstall it from **Settings → Apps** like any other app. Your photo files are never deleted.
@@ -30,12 +30,12 @@ Google sign-in from `%LOCALAPPDATA%\PhotoDrop` to `%LOCALAPPDATA%\Erabox`, and r
 1. Put this folder in a GitHub repository and push it.
 2. GitHub Actions runs **Build Windows installer** automatically. Open the run under the
    **Actions** tab and download **Erabox-Setup** from *Artifacts*.
-3. To publish a version for others, tag it: `git tag v2.3.3 && git push --tags`.
+3. To publish a version for others, tag it: `git tag v2.4.0 && git push --tags`.
    The installer then appears under **Releases** with a download link to share.
 
 ### Option B: build on your PC
 Install **Python 3.10+** (tick *Add to PATH*) and **Inno Setup 6**, then double-click
-**`build_installer.bat`**. Output: `installer\Output\Erabox-Setup-2.3.3.exe`.
+**`build_installer.bat`**. Output: `installer\Output\Erabox-Setup-2.4.0.exe`.
 
 ### Code signing (removes the SmartScreen warning)
 Sign `dist\Erabox\Erabox.exe` and the setup file with a code-signing certificate:
@@ -52,7 +52,7 @@ Unsigned apps still work. Windows builds trust as more people install them.
 | **Find** | Search by name, date, month, year, camera or album |
 | **Clean up** | Duplicates and look-alikes, screenshots, **Largest files**, Quick sort with the keyboard, Recycle Bin deletes |
 | **Organize** | Albums, favorites, optional *Sort into folders* (Year / Month) |
-| **Phone** | **Receive from phone**: QR code, iPhone or Android, same Wi-Fi |
+| **Phone** | **Receive from phone**: QR code, iPhone or Android, same Wi-Fi. **Import with a USB cable** (Windows): pick whole years or months, skips photos already imported, needs no free space on the phone. Best for hundreds of photos |
 | **Google Drive** | Back up selected photos or the whole library into `My Drive › Erabox › Year › Year-Month`; auto-upload photos received from your phone; resumes after interruptions |
 | **Quick actions** | **Right-click** a photo (or a selection) for Favorite, Add to album, Upload to Drive, Show in folder, Sort into folders, Recycle Bin. **Drag across photos** to select them like on a phone. **Drag selected photos** onto an album, Favorites, Google Drive, or "Drop here: new album" in the sidebar |
 | **Themes** | Dark, Light, Purple, Blue and Yellow: click the palette icon next to the Erabox logo |
@@ -71,6 +71,7 @@ See **GOOGLE_DRIVE_SETUP.md**. You create one free "sign-in key" in Google Cloud
 | `erabox.py` | App entry: window, gallery server (localhost only), phone receive server |
 | `library.py` | Index, thumbnails, duplicates, albums, storage stats |
 | `cloud.py` | Google Drive sign-in and resumable uploads |
+| `usb.py` | Import from a phone over USB (Windows Shell via PowerShell, no extra packages) |
 | `ui/` | The gallery interface and the phone upload page |
 | `installer/Erabox.iss` | Inno Setup installer script |
 | `build_installer.bat` | Local build: exe + installer |
