@@ -23,9 +23,9 @@
   <div class="wrap center narrow">
     <img class="final-icon" src="/img/icon.png" alt="" width="96" height="96">
     <h2 class="reveal in">Thanks for downloading!</h2>
-    <p class="lead-dark">Your download of <strong>Erabox-Setup.exe</strong> should start in a moment. If it doesn't, <a id="dlLink" href="/downloads/Erabox-Setup.exe">click here</a>.</p>
+    <p class="lead-dark">Your download of <strong data-exe>Erabox-Setup.exe</strong> should start in a moment. If it doesn't, <a id="dlLink" href="/downloads/Erabox-Setup.exe">click here</a>.</p>
     <div class="dl-steps">
-      <div class="dl-step"><b>1</b><p>Open <strong>Erabox-Setup.exe</strong> from your Downloads.</p></div>
+      <div class="dl-step"><b>1</b><p>Open <strong data-exe>Erabox-Setup.exe</strong> from your Downloads.</p></div>
       <div class="dl-step"><b>2</b><p>If Windows says "Windows protected your PC", click <strong>More info</strong>, then <strong>Run anyway</strong>.</p></div>
       <div class="dl-step"><b>3</b><p>Open Erabox, click <strong>Receive from phone</strong>, and scan the QR code.</p></div>
     </div>
@@ -43,7 +43,19 @@
 </main>
 <script src="/counter.js"></script>
 <script>if (window.eraboxRecordDownload) eraboxRecordDownload();
-setTimeout(() => { const f = document.createElement('iframe'); f.hidden = true; f.src = document.getElementById('dlLink').href; document.body.appendChild(f); }, 700);</script>
+// Save the installer with its version in the name, e.g. Erabox-Setup-2.5.2.exe
+(async () => {
+  const link = document.getElementById('dlLink');
+  let name = 'Erabox-Setup.exe';
+  try {
+    const r = await fetch('/downloads/latest.json', { cache: 'no-store' });
+    const v = r.ok && (await r.json()).version;
+    if (/^\d+\.\d+\.\d+$/.test(v || '')) name = `Erabox-Setup-${v}.exe`;
+  } catch (e) {}
+  link.download = name;
+  document.querySelectorAll('[data-exe]').forEach(el => { el.textContent = name; });
+  setTimeout(() => link.click(), 700);
+})();</script>
 <script src="/main.js" defer></script>
 </body>
 </html>
