@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Erabox · Every era, kept.</title>
+<meta name="description" content="Erabox is a free Windows app that moves photos from your iPhone or Android phone to your PC over Wi-Fi, sorts them into a year and month timeline, and backs them up to your own Google Drive.">
+<meta name="theme-color" content="#2a2f9e">
+<meta property="og:title" content="Erabox · Every era, kept.">
+<meta property="og:description" content="Free Windows app: phone photos to your PC over Wi-Fi, sorted by year and month, backed up to your Google Drive.">
+<meta property="og:image" content="/img/og.jpg">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/favicon.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<div class="progress" aria-hidden="true"><i id="progress"></i></div>
+
+<header class="nav" id="nav">
+  <a class="brand" href="#top"><img src="/img/icon.png" alt="" width="30" height="30"><span>Erabox</span></a>
+  <nav class="links">
+    <a href="#how">How it works</a>
+    <a href="#features">Features</a>
+    <a href="#themes">Themes</a>
+    <a href="#faq">FAQ</a>
+    <a href="#support">Support</a>
+  </nav>
+  <a class="btn btn-sm" href="/download">Download</a>
+</header>
+
+<main id="top">
+  <!-- HERO -->
+  <section class="hero">
+    <div class="hero-bg" aria-hidden="true">
+      <span class="blob b1"></span><span class="blob b2"></span><span class="blob b3"></span>
+      <div class="dots"></div>
+    </div>
+    <div class="hero-inner">
+      <div class="hero-copy">
+        <p class="pill reveal"><span class="dot"></span> Free for Windows 10 and 11 · v2.3.0</p>
+        <h1 class="reveal" style="--d:.05s">Every era,<br><span class="grad">kept.</span></h1>
+        <p class="lead reveal" style="--d:.12s">Send photos from your iPhone to your PC over Wi‑Fi with a QR code. Erabox sorts them into a timeline by year and month, and backs them up to your own Google Drive.</p>
+        <div class="cta reveal" style="--d:.2s">
+          <a class="btn btn-lg magnetic" href="/download">
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M3 5.5 10 4.5v7H3zm0 13 7 1v-7H3zm8 1.2 10 1.3v-8.5H11zm0-15.4V11.5h10V3z"/></svg>
+            Download for Windows
+          </a>
+          <a class="btn btn-ghost" href="#how">See how it works</a>
+        </div>
+        <p class="fine reveal" style="--d:.26s">No account. No cables. No iTunes. Your photos stay yours.</p>
+      </div>
+
+      <div class="hero-art" id="heroArt" aria-hidden="true">
+        <div class="card c0" data-depth="0.6"><div class="ph p2014"><i class="sun"></i></div><b>2014</b></div>
+        <div class="card c1" data-depth="1.0"><div class="ph p2016"><i class="sun"></i><i class="gr"></i></div><b>2016</b></div>
+        <div class="card c2" data-depth="1.4"><div class="ph p2019"><i class="s1"></i><i class="s2"></i><i class="s3"></i><i class="gr"></i></div><b>2019</b></div>
+        <div class="card c3" data-depth="1.8"><div class="ph p2022"><i class="s1"></i><i class="s2"></i><i class="gr"></i></div><b>2022</b></div>
+        <div class="card c4" data-depth="2.2"><div class="ph p2026"><i class="s1"></i><i class="s2"></i><i class="gr"></i></div><b>2026</b></div>
+      </div>
+    </div>
+    <a class="scroll-hint" href="#how" aria-label="Scroll down"><span></span></a>
+  </section>
+
+  <!-- HOW IT WORKS -->
+  <section class="section" id="how">
+    <div class="wrap">
+      <p class="eyebrow reveal">How it works</p>
+      <h2 class="reveal">Phone to PC in three steps.</h2>
+      <div class="steps">
+        <article class="step reveal" style="--d:0s">
+          <div class="step-vis">
+            <div class="qr-anim"><div class="qr"></div><div class="scanline"></div></div>
+          </div>
+          <span class="num">1</span>
+          <h3>Scan the QR code</h3>
+          <p>Click <em>Receive from phone</em> in Erabox and scan the code with your iPhone or Android camera. Both just need the same Wi‑Fi.</p>
+        </article>
+        <article class="step reveal" style="--d:.1s">
+          <div class="step-vis">
+            <div class="beam"><span class="phone"></span><span class="flow"><i></i><i></i><i></i></span><span class="pc"></span></div>
+          </div>
+          <span class="num">2</span>
+          <h3>Pick your photos</h3>
+          <p>Choose photos and videos on your phone. They travel straight to your PC over your own network, with live progress for each file.</p>
+        </article>
+        <article class="step reveal" style="--d:.2s">
+          <div class="step-vis">
+            <div class="sorter"><span class="lbl">Dec 2026</span><div class="gridmini"><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
+          </div>
+          <span class="num">3</span>
+          <h3>Watch them sort</h3>
+          <p>Photos land in a timeline by the date they were taken. HEIC from iPhone works out of the box.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- TIMELINE SHOWCASE -->
+  <section class="section showcase" id="timeline">
+    <div class="wrap split">
+      <div class="copy">
+        <p class="eyebrow reveal">Timeline</p>
+        <h2 class="reveal">Years of photos,<br>finally in order.</h2>
+        <p class="reveal">Scroll through every month and day at a glance. Resize thumbnails with a slider, open any photo full screen, and search by name, date, month, year, camera or album.</p>
+        <ul class="ticks reveal">
+          <li>Grouped by year, month and day taken</li>
+          <li>Albums and favorites</li>
+          <li>Optional <em>Sort into folders</em> by Year / Month on disk</li>
+        </ul>
+      </div>
+      <div class="shot tilt reveal" style="--d:.1s">
+        <img src="/img/theme-dark.webp" alt="Erabox showing a December 2026 photo timeline" width="700" height="430" loading="lazy">
+      </div>
+    </div>
+  </section>
+
+  <!-- FEATURES -->
+  <section class="section" id="features">
+    <div class="wrap">
+      <p class="eyebrow reveal">Features</p>
+      <h2 class="reveal">Small app. Big library.</h2>
+      <div class="grid">
+        <article class="feat reveal" style="--d:0s"><div class="ic">📶</div><h3>Wi‑Fi transfer</h3><p>QR code pairing for iPhone or Android. No cable, no cloud in the middle.</p></article>
+        <article class="feat reveal" style="--d:.05s"><div class="ic">🗓️</div><h3>Year &amp; month timeline</h3><p>Every photo placed by the date it was taken, not the date it was copied.</p></article>
+        <article class="feat reveal" style="--d:.1s"><div class="ic">☁️</div><h3>Google Drive backup</h3><p>Back up a selection or the whole library to <em>My Drive › Erabox › Year</em>. Uploads resume after interruptions.</p></article>
+        <article class="feat reveal" style="--d:.15s"><div class="ic">🧹</div><h3>Clean up</h3><p>Find duplicates and look‑alikes, screenshots and your largest files. Deletes go to the Recycle Bin.</p></article>
+        <article class="feat reveal" style="--d:.2s"><div class="ic">⚡</div><h3>Quick sort</h3><p>Fly through new photos with the keyboard: keep, favorite, album or delete.</p></article>
+        <article class="feat reveal" style="--d:.25s"><div class="ic">💾</div><h3>Storage view</h3><p>Library size, reclaimable duplicate space, free disk per drive, Drive space and size by year.</p></article>
+      </div>
+    </div>
+  </section>
+
+  <!-- QUICK ACTIONS -->
+  <section class="section showcase alt" id="actions">
+    <div class="wrap split reverse">
+      <div class="copy">
+        <p class="eyebrow reveal">Quick actions</p>
+        <h2 class="reveal">Right‑click. Drag. Done.</h2>
+        <p class="reveal">Right‑click a photo or a whole selection to favorite it, add it to an album, upload it to Google Drive, show it in its folder or sort it into Year / Month folders.</p>
+        <p class="reveal">Drag across photos to select them like on a phone, then drop them onto an album, Favorites or Google Drive in the sidebar.</p>
+      </div>
+      <div class="shot float reveal" style="--d:.1s">
+        <img src="/img/right-click.webp" alt="Erabox right-click menu with Open, Add to album, Upload to Google Drive and more" width="560" height="289" loading="lazy">
+      </div>
+    </div>
+  </section>
+
+  <!-- THEMES -->
+  <section class="section" id="themes">
+    <div class="wrap center">
+      <p class="eyebrow reveal">Themes</p>
+      <h2 class="reveal">Five looks. Pick yours.</h2>
+      <p class="sub reveal">Click the palette icon next to the Erabox logo to switch.</p>
+      <div class="theme-tabs reveal" role="tablist">
+        <button role="tab" class="on" data-theme="dark" aria-selected="true"><i style="--c:#15171c"></i>Dark</button>
+        <button role="tab" data-theme="light" aria-selected="false"><i style="--c:#f4f5f7"></i>Light</button>
+        <button role="tab" data-theme="purple" aria-selected="false"><i style="--c:#7c4dff"></i>Purple</button>
+        <button role="tab" data-theme="blue" aria-selected="false"><i style="--c:#2f6bff"></i>Blue</button>
+        <button role="tab" data-theme="yellow" aria-selected="false"><i style="--c:#f5b400"></i>Yellow</button>
+      </div>
+      <div class="theme-stage reveal" id="themeStage">
+        <img class="show" src="/img/theme-dark.webp" data-theme="dark" alt="Erabox in the Dark theme" width="700" height="430">
+        <img src="/img/theme-light.webp" data-theme="light" alt="Erabox in the Light theme" width="700" height="430" loading="lazy">
+        <img src="/img/theme-purple.webp" data-theme="purple" alt="Erabox in the Purple theme" width="700" height="430" loading="lazy">
+        <img src="/img/theme-blue.webp" data-theme="blue" alt="Erabox in the Blue theme" width="700" height="430" loading="lazy">
+        <img src="/img/theme-yellow.webp" data-theme="yellow" alt="Erabox in the Yellow theme" width="700" height="430" loading="lazy">
+      </div>
+    </div>
+  </section>
+
+  <!-- PRIVACY STRIP -->
+  <section class="section privacy-strip">
+    <div class="wrap">
+      <div class="stats">
+        <div class="stat reveal"><b data-count="0">0</b><span>accounts to create</span></div>
+        <div class="stat reveal" style="--d:.08s"><b data-count="0">0</b><span>photos sent to our servers</span></div>
+        <div class="stat reveal" style="--d:.16s"><b data-count="100" data-suffix="%">0</b><span>free, no ads</span></div>
+      </div>
+      <p class="center reveal">Photos move from your phone to your PC on your own Wi‑Fi. Google Drive backup goes straight from your PC to <em>your</em> Drive. <a href="/privacy">Read the privacy policy</a>.</p>
+    </div>
+  </section>
+
+  <!-- FAQ -->
+  <section class="section" id="faq">
+    <div class="wrap narrow">
+      <p class="eyebrow reveal">FAQ</p>
+      <h2 class="reveal">Questions</h2>
+      <details class="reveal"><summary>Windows says "Windows protected your PC". Is it safe?</summary><p>Windows shows this for any new app that is not code‑signed yet. Click <strong>More info</strong>, then <strong>Run anyway</strong>. The warning goes away as more people install Erabox and once it is signed.</p></details>
+      <details class="reveal"><summary>Does it work with Android too?</summary><p>Yes. Any phone with a camera and a browser can scan the QR code and send photos, as long as it is on the same Wi‑Fi as your PC.</p></details>
+      <details class="reveal"><summary>Do I need iTunes or a cable?</summary><p>No. Everything goes over Wi‑Fi. Setup also lets Erabox through the Windows firewall on private networks so your phone can reach it.</p></details>
+      <details class="reveal"><summary>How does Google Drive backup work?</summary><p>You sign in with your Google account inside Erabox. It only gets access to the files it creates, in <em>My Drive › Erabox › Year › Year‑Month</em>. Your sign‑in is stored encrypted on your PC.</p></details>
+      <details class="reveal"><summary>I used PhotoDrop before. What happens?</summary><p>Erabox is the new name of PhotoDrop. Install it over the old app. Your library, albums, favorites and Google sign‑in move over automatically, and nothing needs to be uploaded again.</p></details>
+      <details class="reveal"><summary>How do I uninstall it?</summary><p>From <strong>Settings › Apps</strong>, like any other app. Your photo files are never deleted.</p></details>
+    </div>
+  </section>
+
+  <!-- SUPPORT -->
+  <section class="section support" id="support">
+    <div class="wrap">
+      <div class="support-card reveal">
+        <div class="support-copy">
+          <p class="eyebrow">Support Erabox</p>
+          <h2>Erabox is free.</h2>
+          <p>If it helps you keep your memories in order, you can buy me a coffee or send a tip through GCash. Thank you!</p>
+          <a class="btn btn-coffee magnetic" href="https://buymeacoffee.com/erabox" target="_blank" rel="noopener">☕ Buy me a coffee</a>
+        </div>
+        <div class="gcash">
+          <p class="gc-title">GCash</p>
+          <p class="gc-sub">Scan with the GCash app or any InstaPay app</p>
+          <img src="/img/gcash-qr.png" alt="GCash InstaPay QR code for tips to Erabox" width="280" height="298" loading="lazy">
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- FINAL CTA -->
+  <section class="final">
+    <div class="wrap center">
+      <img class="final-icon reveal" src="/img/icon.png" alt="" width="96" height="96">
+      <h2 class="reveal">Bring every era home.</h2>
+      <div class="reveal"><a class="btn btn-lg magnetic" href="/download">Download Erabox for Windows</a></div>
+      <p class="fine reveal">Free · Windows 10 and 11</p>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-inner">
+    <a class="brand" href="#top"><img src="/img/icon.png" alt="" width="24" height="24"><span>Erabox</span></a>
+    <nav>
+      <a href="/privacy">Privacy</a>
+      <a href="https://buymeacoffee.com/erabox" target="_blank" rel="noopener">Buy me a coffee</a>
+    </nav>
+    <p>© <span id="yr">2026</span> Erabox. Every era, kept.</p>
+  </div>
+</footer>
+
+<script src="/main.js" defer></script>
+</body>
+</html>
