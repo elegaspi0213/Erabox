@@ -221,3 +221,62 @@
     }, { threshold: 0.35 }).observe(v);
   });
 })();
+
+// Click a video or screenshot to see it enlarged
+(() => {
+  const targets = document.querySelectorAll('video.autovid, .shot img, #themeStage');
+  if (!targets.length) return;
+  const box = document.createElement('div');
+  box.className = 'lightbox';
+  box.setAttribute('role', 'dialog');
+  box.setAttribute('aria-modal', 'true');
+  box.innerHTML = '<button class="lb-close" aria-label="Close">×</button><div class="lb-body"></div>';
+  document.body.appendChild(box);
+  const body = box.querySelector('.lb-body');
+  let lastFocus = null;
+
+  const open = el => {
+    lastFocus = document.activeElement;
+    body.innerHTML = '';
+    if (el.tagName === 'VIDEO') {
+      const v = document.createElement('video');
+      v.src = el.dataset.srcLarge || el.currentSrc;
+      v.poster = el.poster; v.controls = true; v.playsInline = true; v.loop = true; v.muted = true;
+      v.currentTime = el.currentTime || 0;
+      body.appendChild(v);
+      el.pause();
+      v.play().catch(() => {});
+      box.dataset.from = 'video';
+      box._src = el;
+    } else {
+      const img = el.tagName === 'IMG' ? el : el.querySelector('img.show') || el.querySelector('img');
+      const i = document.createElement('img');
+      i.src = img.currentSrc || img.src; i.alt = img.alt;
+      body.appendChild(i);
+      box.dataset.from = 'img';
+      box._src = null;
+    }
+    box.classList.add('open');
+    document.documentElement.classList.add('lb-lock');
+    box.querySelector('.lb-close').focus();
+  };
+  const close = () => {
+    if (!box.classList.contains('open')) return;
+    const v = body.querySelector('video');
+    if (v && box._src) { box._src.currentTime = v.currentTime; box._src.play().catch(() => {}); }
+    box.classList.remove('open');
+    document.documentElement.classList.remove('lb-lock');
+    setTimeout(() => { if (!box.classList.contains('open')) body.innerHTML = ''; }, 300);
+    if (lastFocus) lastFocus.focus();
+  };
+
+  targets.forEach(el => {
+    el.classList.add('zoomable');
+    el.setAttribute('tabindex', '0');
+    el.setAttribute('title', 'Click to enlarge');
+    el.addEventListener('click', e => { if (e.target.closest('.theme-tabs')) return; open(el); });
+    el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(el); } });
+  });
+  box.addEventListener('click', e => { if (e.target === box || e.target.classList.contains('lb-close') || e.target === body) close(); });
+  addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
+})();
