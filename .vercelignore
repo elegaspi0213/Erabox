@@ -1,0 +1,8 @@
+# Only the website is deployed; keep the Python app out of Vercel builds.
+/*.py
+/requirements.txt
+/ui
+/assets
+/installer
+/build_installer.bat
+/version_info.txt
