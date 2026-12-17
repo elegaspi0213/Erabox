@@ -32,7 +32,7 @@ from cloud import AuthLost, CloudError, Drive
 from library import Library
 
 APP_NAME = "Erabox"
-APP_VERSION = "2.3.0"
+APP_VERSION = "2.3.1"
 LAN_PORT = 8765
 CHUNK = 1024 * 1024
 

@@ -24,19 +24,42 @@ li .n{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size
 li .s{font-size:13px;color:var(--muted);white-space:nowrap}
 li.ok .s{color:var(--ok)} li.bad .s{color:var(--bad)}
 .tip{color:var(--muted);font-size:13px;margin-top:22px;line-height:1.45}
+.prep{background:var(--card);border-radius:14px;padding:16px;margin:0 0 20px;display:flex;gap:14px;align-items:flex-start}
+.prep[hidden]{display:none}
+.prep b{display:block;margin-bottom:4px}
+.prep p{margin:0;color:var(--muted);font-size:14px;line-height:1.45}
+.prep p+p{margin-top:8px}
+.spin{flex:none;width:22px;height:22px;margin-top:2px;border:3px solid rgba(127,127,127,.25);border-top-color:var(--accent);border-radius:50%;animation:sp 1s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+.retry{display:block;width:100%;margin:0 0 16px;padding:12px;border:0;border-radius:12px;background:var(--card);color:var(--accent);font:inherit;font-weight:600}
+.retry[hidden]{display:none}
 </style></head><body>
 <h1>Erabox</h1>
 <p class="sub" id="conn">Connected to your PC</p>
 <label class="btn">Choose photos &amp; videos<input id="pick" type="file" accept="image/*,video/*" multiple></label>
 <label class="alt">or pick from Files<input id="pickf" type="file" multiple></label>
+<div class="prep" id="prep" hidden><div class="spin"></div><div>
+  <b id="prepT">Getting your photos ready…</b>
+  <p>After you tap Done, your phone copies every photo you picked before sending starts. Photos kept in iCloud get downloaded first. With hundreds of photos this can take a few minutes, and nothing seems to happen. Keep this page open.</p>
+  <p id="prepSlow" hidden>Still waiting? Try fewer at a time (about 200), or in the picker tap Options and choose Current, so your iPhone skips converting each photo.</p>
+</div></div>
 <div id="prog" hidden><p class="summary" id="sum"></p><div class="bar"><i id="fill"></i></div></div>
+<button class="retry" id="retry" hidden>Try failed ones again</button>
 <ul id="list"></ul>
-<p class="tip">Keep this page open and the screen on until every item says "Sent". Files go straight into Erabox on your PC over Wi-Fi. Works on iPhone and Android.</p>
+<p class="tip">Keep this page open and the screen on until every item says "Sent". Files go straight into Erabox on your PC over Wi-Fi. Works on iPhone and Android.<br><br>
+<b>Picking a lot of photos on iPhone</b><br>
+• Swipe to select: put a finger on one photo and slide across, then down. Every photo you pass over gets picked.<br>
+• Pick by year or month: type it in the picker's search bar, like "2019" or "June 2019", then swipe across the results.<br>
+• Or open the Albums tab to pick from one album.<br>
+• A few hundred at a time starts fastest. You can add more while it sends.</p>
 <script>
 const base = location.pathname.replace(/\/+$/, '');
 const $ = id => document.getElementById(id);
 const list = $('list'), sum = $('sum'), fill = $('fill'), prog = $('prog'), conn = $('conn');
-let q = [], busy = false, added = 0, done = 0, failed = 0, totalBytes = 0, sentBytes = 0;
+let q = [], busy = false, added = 0, done = 0, failed = 0, totalBytes = 0, sentBytes = 0, bad = [];
+const prep = $('prep'), prepT = $('prepT'), prepSlow = $('prepSlow'), retryBtn = $('retry');
+let prepTimer = null, prepStart = 0;
+const MAX_TRIES = 4;
 
 const pad = n => String(n).padStart(2, '0');
 function fmt(b){const u=['B','KB','MB','GB'];let i=0;while(b>=1024&&i<3){b/=1024;i++}return (i?b.toFixed(1):b)+' '+u[i]}
@@ -58,22 +81,37 @@ function update(){
                     (!busy && !q.length && done ? ' ✓' : '');
   fill.style.width = totalBytes ? (sentBytes / totalBytes * 100) + '%' : '0';
 }
+function showPrep(){
+  prepStart = Date.now(); prepSlow.hidden = true; prepT.textContent = 'Getting your photos ready…';
+  prep.hidden = false; clearInterval(prepTimer);
+  prepTimer = setInterval(() => {
+    const t = Math.floor((Date.now() - prepStart) / 1000);
+    prepT.textContent = 'Getting your photos ready… ' + Math.floor(t / 60) + ':' + pad(t % 60);
+    if (t >= 150) prepSlow.hidden = false;
+  }, 1000);
+}
+function hidePrep(){ clearInterval(prepTimer); prep.hidden = true; }
 function addFiles(files){
+  hidePrep();
+  if (!files.length) return;
+  const frag = document.createDocumentFragment();
   for (const f of files) {
     const li = document.createElement('li');
     const n = document.createElement('span'); n.className = 'n'; n.textContent = niceName(f);
     const s = document.createElement('span'); s.className = 's'; s.textContent = 'Waiting…';
-    li.append(n, s); list.appendChild(li);
-    q.push({f, li, s}); added++; totalBytes += f.size;
+    li.append(n, s); frag.appendChild(li);
+    q.push({f, li, s, tries: 0}); added++; totalBytes += f.size;
   }
+  list.appendChild(frag);
   prog.hidden = false; update();
   if (!busy) next();
 }
 function next(){
   const item = q.shift();
-  if (!item) { busy = false; update(); return; }
-  busy = true; update();
+  if (!item) { busy = false; retryBtn.hidden = !bad.length; update(); return; }
+  busy = true; retryBtn.hidden = true; update();
   const {f, li, s} = item;
+  item.tries++; li.className = ''; s.textContent = item.tries > 1 ? 'Retrying…' : 'Sending…';
   const xhr = new XMLHttpRequest();
   xhr.open('POST', base + '/upload?name=' + encodeURIComponent(niceName(f)) + '&lm=' + (f.lastModified || ''));
   let last = 0;
@@ -83,17 +121,32 @@ function next(){
     s.textContent = Math.round(e.loaded / e.total * 100) + '%'; update();
   };
   const finish = (ok, msg) => {
+    if (!ok && item.tries < MAX_TRIES) {
+      // Wi-Fi blips are common over hundreds of files: wait a moment and try this one again.
+      sentBytes -= last; s.textContent = 'Retrying…';
+      setTimeout(() => { q.unshift(item); next(); }, 1500 * item.tries);
+      return;
+    }
     sentBytes += f.size - last; li.className = ok ? 'ok' : 'bad'; s.textContent = msg;
-    ok ? done++ : failed++; next();
+    if (ok) done++; else { failed++; bad.push(item); }
+    next();
   };
   xhr.onload = () => xhr.status === 200 ? finish(true, 'Sent ✓ ' + fmt(f.size)) : finish(false, 'Failed');
   xhr.onerror = () => finish(false, 'Failed – check Wi-Fi');
-  xhr.send(f);
+  xhr.ontimeout = () => finish(false, 'Failed – check Wi-Fi');
+  try { xhr.send(f); } catch (e) { finish(false, 'Failed – could not read this file'); }
 }
 for (const id of ['pick', 'pickf']) {
   const el = $(id);
+  el.addEventListener('click', showPrep);
+  el.addEventListener('cancel', hidePrep);
   el.addEventListener('change', () => { addFiles([...el.files]); el.value = ''; });
 }
+retryBtn.addEventListener('click', () => {
+  const again = bad; bad = []; failed -= again.length;
+  for (const it of again) { it.tries = 0; sentBytes -= it.f.size; it.li.className = ''; it.s.textContent = 'Waiting…'; q.push(it); }
+  if (!busy) next();
+});
 setInterval(() => {
   fetch(base + '/ping', {cache: 'no-store'})
     .then(r => { if (!r.ok) throw 0; conn.textContent = 'Connected to your PC'; conn.className = 'sub'; })
