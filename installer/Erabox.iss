@@ -3,7 +3,7 @@
 
 #define AppName "Erabox"
 #ifndef AppVersion
-  #define AppVersion "2.5.2"
+  #define AppVersion "2.5.3"
 #endif
 #define AppPublisher "Erabox"
 #define AppExe "Erabox.exe"
