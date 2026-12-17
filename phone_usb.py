@@ -33,24 +33,50 @@ function Prop($item, $name) { try { return $item.ExtendedProperty($name) } catch
 
 $sh = New-Object -ComObject Shell.Application
 
-# Every portable device under This PC that has a storage with a DCIM folder.
+function Kids($folderItem) {
+  $f = $null; try { $f = $folderItem.GetFolder } catch {}
+  if ($null -eq $f) { return @() }
+  $out = @(); try { foreach ($k in $f.Items()) { $out += $k } } catch {}
+  return ,$out
+}
+
+# Devices: everything under This PC that isn't a disk, plus Windows' Portable Devices folder.
+function Get-Devices {
+  $seen = @{}; $out = @()
+  foreach ($ns in @(17, 'shell:::{35786D3C-B075-49b9-88DD-029876E11C01}')) {
+    $root = $null; try { $root = $sh.NameSpace($ns) } catch {}
+    if ($null -eq $root) { continue }
+    $items = @(); try { foreach ($i in $root.Items()) { $items += $i } } catch {}
+    foreach ($dev in $items) {
+      $fs = $false; try { $fs = [bool]$dev.IsFileSystem } catch {}
+      if ($Mode -eq 'list') {
+        $kn = @(); foreach ($k in (Kids $dev)) { $kn += [string]$k.Name; if ($kn.Count -ge 6) { break } }
+        Emit @{ t = 'seen'; ns = [string]$ns; name = [string]$dev.Name; fs = $fs; kids = $kn }
+      }
+      if ($fs -or $seen.ContainsKey([string]$dev.Name)) { continue }
+      $seen[[string]$dev.Name] = $true
+      $out += $dev
+    }
+  }
+  return ,$out
+}
+
+# Every device with a DCIM folder, either right inside it or inside one of its storages.
 function Get-Dcims {
   $list = New-Object System.Collections.ArrayList
-  foreach ($dev in @($sh.NameSpace(17).Items())) {
-    if ($dev.IsFileSystem) { continue }
-    $df = $null; try { $df = $dev.GetFolder } catch {}
-    if ($null -eq $df) { continue }
-    $hasStore = $false
-    foreach ($store in @($df.Items())) {
-      if (-not $store.IsFolder) { continue }
-      $sf = $null; try { $sf = $store.GetFolder } catch {}
-      if ($null -eq $sf) { continue }
-      $hasStore = $true
-      foreach ($x in @($sf.Items())) {
-        if ($x.IsFolder -and $x.Name -eq 'DCIM') { [void]$list.Add(@{ dev = $dev.Name; folder = $x.GetFolder }) }
+  foreach ($dev in (Get-Devices)) {
+    $stores = Kids $dev
+    $found = $false
+    foreach ($x in $stores) {
+      if ($x.IsFolder -and $x.Name -eq 'DCIM') { [void]$list.Add(@{ dev = $dev.Name; folder = $x.GetFolder }); $found = $true }
+    }
+    foreach ($store in $stores) {
+      if ($found -or -not $store.IsFolder) { continue }
+      foreach ($x in (Kids $store)) {
+        if ($x.IsFolder -and $x.Name -eq 'DCIM') { [void]$list.Add(@{ dev = $dev.Name; folder = $x.GetFolder }); $found = $true }
       }
     }
-    if (-not $hasStore -and $Mode -eq 'list') { Emit @{ t = 'locked'; dev = $dev.Name } }
+    if (-not $found -and $stores.Count -eq 0 -and $Mode -eq 'list') { Emit @{ t = 'locked'; dev = $dev.Name } }
   }
   return ,$list
 }
@@ -70,9 +96,9 @@ if ($Mode -eq 'list') {
   $dcims = Get-Dcims
   foreach ($d in $dcims) {
     Emit @{ t = 'device'; dev = $d.dev }
-    foreach ($sub in @($d.folder.Items())) {
+    foreach ($sub in $d.folder.Items()) {
       if (-not $sub.IsFolder) { continue }
-      foreach ($f in @($sub.GetFolder.Items())) {
+      foreach ($f in $sub.GetFolder.Items()) {
         if ($f.IsFolder) { continue }
         $size = 0; try { $size = [int64]$f.Size } catch {}
         if (-not $size) { $s2 = Prop $f 'System.Size'; if ($s2) { $size = [int64]$s2 } }
@@ -100,9 +126,9 @@ if ($Mode -eq 'copy') {
       $key = $it.dev + '|' + $it.dir
       if (-not $index.ContainsKey($key)) {
         $map = @{}
-        foreach ($sub in @($d.folder.Items())) {
+        foreach ($sub in $d.folder.Items()) {
           if ($sub.IsFolder -and $sub.Name -eq $it.dir) {
-            foreach ($f in @($sub.GetFolder.Items())) { if (-not $f.IsFolder) { $map[(File-Name $f)] = $f } }
+            foreach ($f in $sub.GetFolder.Items()) { if (-not $f.IsFolder) { $map[(File-Name $f)] = $f } }
           }
         }
         $index[$key] = $map
@@ -232,13 +258,17 @@ class UsbImport:
         threading.Thread(target=self._scan, daemon=True).start()
 
     def _scan(self):
-        files, devices, locked = [], [], []
+        files, devices, locked, seen = [], [], [], []
         try:
             self.proc = proc = self._spawn("list")
             for ev in self._lines(proc):
                 t = ev.get("t")
                 if t == "device" and ev.get("dev") not in devices:
                     devices.append(ev["dev"])
+                elif t == "seen":
+                    k = ev.get("kids") or []
+                    seen.append(f"{ev.get('name')}{' (disk/folder)' if ev.get('fs') else ''}"
+                                f"{': ' + ', '.join(map(str, k)) if k else ': (nothing inside)'}")
                 elif t == "locked":
                     locked.append(ev.get("dev") or "Phone")
                 elif t == "file":
@@ -271,7 +301,9 @@ class UsbImport:
                 msg = "Couldn't read the phone: " + err.splitlines()[-1][:300]
             else:
                 msg = "No phone found. Plug it in with a cable, unlock it and tap Trust, then try again."
-            self.state = {"stage": "error", "error": msg, "locked": bool(locked)}
+            if err and locked:
+                msg += " (" + err.splitlines()[-1][:200] + ")"
+            self.state = {"stage": "error", "error": msg, "locked": bool(locked), "seen": seen[:40]}
             return
         for f in files:
             f["month"] = _month(f)

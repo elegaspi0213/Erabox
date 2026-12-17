@@ -675,10 +675,12 @@ function drawUsb(force) {
   if (st.stage === 'error') {
     if (U.drawn === sig + st.error && !force) return; U.drawn = sig + st.error;
     body.innerHTML = `<div class="rstate bad">${esc(st.error)}</div>
+      ${st.seen ? `<details class="small useen"><summary>What Windows sees (for support)</summary><pre id="uSeen">${esc(st.seen.length ? st.seen.join('\n') : 'Nothing at all under This PC.')}</pre><button id="uCopySeen">Copy</button></details>` : ''}
       <div class="small">Check that the cable is plugged in, the phone is unlocked, and you tapped <b>Trust</b> on the iPhone. If Windows still doesn't see an iPhone, install the free <b>Apple Devices</b> app from the Microsoft Store.</div>`;
     btns.innerHTML = `<button id="uClose">Close</button><button class="primary" id="uScan">Try again</button>`;
     $('#uClose').onclick = () => closeModal();
     $('#uScan').onclick = () => safe(async () => { await api('usb/scan', {}); await poll1(); drawUsb(); });
+    if ($('#uCopySeen')) $('#uCopySeen').onclick = () => { navigator.clipboard?.writeText(st.error + '\n' + $('#uSeen').textContent); toast('Copied'); };
     return;
   }
   if (st.stage === 'ready') {
