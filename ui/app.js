@@ -725,7 +725,10 @@ function drawUsb(force) {
   }
   if (st.stage === 'copying') {
     const pct = st.bytes ? st.copied_bytes / st.bytes * 100 : 0;
-    body.innerHTML = `<p><b>Copying ${(st.copied + st.failed).toLocaleString()} of ${st.total.toLocaleString()}</b> · ${fmtSize(st.copied_bytes)} of ${fmtSize(st.bytes)}${st.failed ? ` · <span class="bad">${st.failed} failed</span>` : ''}</p>
+    const rate = st.elapsed > 20 && st.copied_bytes ? st.copied_bytes / st.elapsed : 0;
+    const left = rate ? (st.bytes - st.copied_bytes) / rate : 0;
+    const fmtLeft = t => t < 90 ? 'about a minute' : t < 5400 ? `about ${Math.round(t / 60)} minutes` : `about ${(t / 3600).toFixed(1)} hours`;
+    body.innerHTML = `<p><b>Copying ${(st.copied + st.failed).toLocaleString()} of ${st.total.toLocaleString()}</b> · ${fmtSize(st.copied_bytes)} of ${fmtSize(st.bytes)}${rate ? ` · ${fmtSize(rate)}/s · ${fmtLeft(left)} left` : ''}${st.failed ? ` · <span class="bad">${st.failed} failed</span>` : ''}</p>
       <div class="bar ubar"><i style="width:${pct.toFixed(1)}%"></i></div>
       <div class="small">${st.current ? 'Now: ' + esc(st.current) + '. ' : ''}Keep the phone plugged in and unlocked. You can keep using Erabox. New photos show up in your library as they arrive.</div>`;
     if (U.drawn !== sig) { U.drawn = sig; btns.innerHTML = `<button id="uHide">Hide</button><button id="uCancel">Stop</button>`;

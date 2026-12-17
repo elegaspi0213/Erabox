@@ -134,49 +134,100 @@ if ($Mode -eq 'list') {
 if ($Mode -eq 'copy') {
   $job = Get-Content -Raw -Encoding UTF8 $JobFile | ConvertFrom-Json
   $dcims = Get-Dcims
-  $index = @{}   # "dev|dir" -> @{ filename -> FolderItem }
+  $whole = @{}; foreach ($w in @($job.whole)) { $whole[[string]$w] = $true }
+  # Group the wanted items by phone folder, keeping their job index.
+  $groups = [ordered]@{}
   for ($i = 0; $i -lt $job.items.Count; $i++) {
-    $it = $job.items[$i]
-    try {
-      $d = $dcims | Where-Object { $_.dev -eq $it.dev } | Select-Object -First 1
-      if ($null -eq $d) { throw 'Phone not found. Is it still plugged in and unlocked?' }
-      $key = $it.dev + '|' + $it.dir
-      if (-not $index.ContainsKey($key)) {
-        $map = @{}
-        foreach ($sub in $d.folder.Items()) {
-          if ([string]$sub.Name -eq $it.dir) {
-            $sf = $null; try { $sf = $sub.GetFolder } catch {}
-            if ($sf) { foreach ($f in $sf.Items()) { $map[(File-Name $f)] = $f } }
+    $it = $job.items[$i]; $key = [string]$it.dev + '|' + [string]$it.dir
+    if (-not $groups.Contains($key)) { $groups[$key] = New-Object System.Collections.ArrayList }
+    [void]$groups[$key].Add($i)
+  }
+  $batch = 0
+  # Copy one shell operation's worth of files into a fresh folder and report each file as it lands.
+  # Shell copies them one after another, so a file that's unlocked and isn't the newest one is complete.
+  function Watch-Batch($dest, $idxs) {
+    $want = @{}; $stems = @{}
+    foreach ($i in $idxs) {
+      $n = [string]$job.items[$i].name; $want[$n.ToLower()] = $i
+      $st = [IO.Path]::GetFileNameWithoutExtension($n).ToLower()
+      if (-not $stems.ContainsKey($st)) { $stems[$st] = New-Object System.Collections.ArrayList }
+      [void]$stems[$st].Add($i)
+    }
+    $done = @{}; $order = New-Object System.Collections.ArrayList; $lastLen = @{}
+    $since = Get-Date
+    while ($true) {
+      Start-Sleep -Milliseconds 150
+      $files = @(Get-ChildItem -LiteralPath $dest -File -ErrorAction SilentlyContinue)
+      foreach ($f in $files) { if (-not $order.Contains($f.Name)) { [void]$order.Add($f.Name); $since = Get-Date } }
+      foreach ($f in $files) {
+        if ($done.ContainsKey($f.Name)) { continue }
+        $len = $f.Length
+        if ($lastLen[$f.Name] -ne $len) { $lastLen[$f.Name] = $len; $since = Get-Date }
+        # Which wanted item is it? Same name, or same stem when the phone converted it (HEIC to JPG, MOV to MP4).
+        $i = $null
+        if ($want.ContainsKey($f.Name.ToLower())) { $i = $want[$f.Name.ToLower()] }
+        else {
+          $st = [IO.Path]::GetFileNameWithoutExtension($f.Name).ToLower()
+          $vid = $f.Extension -match '^\.(mp4|mov|m4v)$'
+          $media = $f.Extension -match '^\.(jpe?g|png|heic|heif|mp4|mov|m4v)$'
+          if ($media -and $stems.ContainsKey($st)) {
+            foreach ($c in $stems[$st]) {
+              $cv = ([string]$job.items[$c].name) -match '\.(mp4|mov|m4v)$'
+              if ($cv -eq $vid -and -not $done.ContainsValue($c)) { $i = $c; break }
+            }
           }
         }
-        $index[$key] = $map
+        $newest = ($order[$order.Count - 1] -eq $f.Name)
+        $full = ($null -ne $i) -and ($len -ge [int64]$job.items[$i].size)
+        $still = ((Get-Date) - $since).TotalSeconds -gt 3
+        if ($len -le 0 -or -not ((-not $newest) -or $full -or $still)) { continue }
+        try { $fs = [IO.File]::Open($f.FullName, 'Open', 'Read', 'None'); $fs.Close() } catch { continue }
+        $done[$f.Name] = $i
+        if ($null -ne $i) { Emit @{ t = 'done'; i = $i; path = $f.FullName } }
+        else { Remove-Item -LiteralPath $f.FullName -ErrorAction SilentlyContinue }  # e.g. an .AAE edit file
+        if ($null -eq $i) { $done[$f.Name] = -1 }
       }
-      $src = $index[$key][$it.name]
-      if ($null -eq $src) { throw 'This file is no longer on the phone.' }
-      $dest = Join-Path $job.dest ([string]$i)
+      $got = @($done.Values | Where-Object { $_ -ge 0 }).Count
+      if ($got -ge $idxs.Count) { break }
+      if (((Get-Date) - $since).TotalSeconds -gt 300) {
+        foreach ($i in $idxs) { if (-not $done.ContainsValue($i)) { Emit @{ t = 'error'; i = $i; msg = 'Copy stalled. Is the phone still unlocked and plugged in?' } } }
+        break
+      }
+    }
+  }
+  foreach ($key in $groups.Keys) {
+    $idxs = @($groups[$key])
+    $first = $job.items[$idxs[0]]
+    try {
+      $d = $dcims | Where-Object { $_.dev -eq $first.dev } | Select-Object -First 1
+      if ($null -eq $d) { throw 'Phone not found. Is it still plugged in and unlocked?' }
+      $sf = $null
+      foreach ($sub in $d.folder.Items()) { if ([string]$sub.Name -eq [string]$first.dir) { try { $sf = $sub.GetFolder } catch {}; break } }
+      if ($null -eq $sf) { throw 'This folder is no longer on the phone.' }
+      $batch++
+      $dest = Join-Path $job.dest ('b' + $batch)
       New-Item -ItemType Directory -Force -Path $dest | Out-Null
-      $target = Join-Path $dest $it.name
-      Emit @{ t = 'start'; i = $i }
+      Emit @{ t = 'start'; i = $idxs[0] }
       # 4 no progress window, 16 yes to all, 512 no folder prompt, 1024 no error window
-      $sh.NameSpace($dest).CopyHere($src, 1556)
-      $last = -1; $since = Get-Date
-      while ($true) {
-        Start-Sleep -Milliseconds 250
-        $got = Get-ChildItem -LiteralPath $dest -File -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($got) {
-          $len = $got.Length
-          if ($len -ne $last) { $last = $len; $since = Get-Date }
-          # Done when it's full size, or (if the phone converted it, e.g. HEIC to JPG) when it stopped
-          # growing. Either way the copy must have let go of the file.
-          $stable = ((Get-Date) - $since).TotalSeconds -gt 3
-          if ($len -gt 0 -and ($len -ge [int64]$it.size -or $stable)) {
-            try { $fs = [IO.File]::Open($got.FullName, 'Open', 'Read', 'None'); $fs.Close(); Emit @{ t = 'done'; i = $i; path = $got.FullName }; break } catch {}
-          }
+      if ($whole.ContainsKey($key)) {
+        # Every photo in this folder is wanted: one copy for the whole folder is far faster over USB.
+        $sh.NameSpace($dest).CopyHere($sf.Items(), 1556)
+        Watch-Batch $dest $idxs
+      } else {
+        $map = @{}; foreach ($f in $sf.Items()) { $map[(File-Name $f).ToLower()] = $f }
+        foreach ($i in $idxs) {
+          $src = $map[([string]$job.items[$i].name).ToLower()]
+          if ($null -eq $src) { Emit @{ t = 'error'; i = $i; msg = 'This file is no longer on the phone.' }; continue }
+          $batch++
+          $one = Join-Path $job.dest ('b' + $batch)
+          New-Item -ItemType Directory -Force -Path $one | Out-Null
+          $sh.NameSpace($one).CopyHere($src, 1556)
+          Watch-Batch $one @($i)
         }
-        if (((Get-Date) - $since).TotalSeconds -gt 300) { throw 'Copy stalled. Is the phone still unlocked and plugged in?' }
       }
     } catch {
-      Emit @{ t = 'error'; i = $i; msg = [string]$_.Exception.Message }
+      $msg = [string]$_.Exception.Message
+      foreach ($i in $idxs) { Emit @{ t = 'error'; i = $i; msg = $msg } }
     }
   }
   Emit @{ t = 'end' }
@@ -260,7 +311,10 @@ class UsbImport:
     # ---- public API -----------------------------------------------------
     def public(self):
         with self.lock:
-            return dict(self.state)
+            st = dict(self.state)
+        if st.get("stage") == "copying" and st.get("started"):
+            st["elapsed"] = time.time() - st["started"]
+        return st
 
     def busy(self):
         return self.state["stage"] in ("scanning", "copying")
@@ -359,13 +413,20 @@ class UsbImport:
             pass
         self.cancelled = False
         self.state = {"stage": "copying", "total": len(todo), "bytes": need, "copied": 0,
-                      "copied_bytes": 0, "failed": 0, "current": "", "errors": []}
+                      "copied_bytes": 0, "failed": 0, "current": "", "errors": [], "started": time.time()}
         threading.Thread(target=self._copy, args=(todo, save_dir), daemon=True).start()
 
     def _copy(self, todo, save_dir):
         staging = Path(tempfile.mkdtemp(prefix=".erabox-usb-", dir=save_dir))
         job = staging / "job.json"
-        job.write_text(json.dumps({"dest": str(staging), "items": [
+        # Folders where every photo is wanted get copied in one go (much faster than file by file).
+        want, have = {}, {}
+        for f in todo:
+            want.setdefault(f"{f['dev']}|{f['dir']}", set()).add(f["name"])
+        for f in self.files:
+            have.setdefault(f"{f['dev']}|{f['dir']}", set()).add(f["name"])
+        whole = [k for k, names in want.items() if names == have.get(k)]
+        job.write_text(json.dumps({"dest": str(staging), "whole": whole, "items": [
             {k: f[k] for k in ("dev", "dir", "name", "size")} for f in todo]}), encoding="utf-8")
         seen = set()
         try:
@@ -380,6 +441,8 @@ class UsbImport:
                         self.state["current"] = f["name"]
                 elif t == "done":
                     seen.add(i)
+                    with self.lock:
+                        self.state["current"] = f["name"]
                     self._place(Path(ev.get("path", "")), f, save_dir)
                 elif t == "error":
                     seen.add(i)
