@@ -1036,9 +1036,9 @@ function drivePage() {
         ? `<div class="note"><span class="pulse"></span><span>Finish signing in in your browser, then come back here.</span></div>
            <div class="row" style="margin-top:12px"><button data-dact="connect">Open the sign-in page again</button></div>`
         : `<div class="row"><button class="primary" data-dact="connect">${I.cloud}Connect Google Drive</button>
-           <button class="ghost" data-dact="pickClient">Change sign-in key</button></div>`}
-      <p class="muted small">Got <b>“Error 403: access_denied”</b> or “app is being tested”? Add your Gmail under <a href="#" data-open="https://console.cloud.google.com/auth/audience">Audience → Test users</a>, then connect again.</p>
-      <p class="muted small">Sign-in key loaded: <code>${esc(d.client_id)}</code>. Google may warn that the app isn't verified. That's expected, because the key is your own: click <b>Advanced → Go to Erabox</b>.</p></div>`;
+           ${d.builtin ? '' : '<button class="ghost" data-dact="pickClient">Change sign-in key</button>'}</div>`}
+      ${d.builtin ? '' : `<p class="muted small">Got <b>“Error 403: access_denied”</b> or “app is being tested”? Add your Gmail under <a href="#" data-open="https://console.cloud.google.com/auth/audience">Audience → Test users</a>, then connect again.</p>`}
+      ${d.builtin ? '' : `<p class="muted small">Sign-in key loaded: <code>${esc(d.client_id)}</code>. Google may warn that the app isn't verified. That's expected, because the key is your own: click <b>Advanced → Go to Erabox</b>.</p>`}</div>`;
   }
   const q = d.quota, acct = d.account || {};
   const pct = total ? c.done / total * 100 : 0;

@@ -33,6 +33,10 @@ SCOPE = "https://www.googleapis.com/auth/drive.file"
 CHUNK = int(os.environ.get("PD_GOOGLE_CHUNK", 8 * 1024 * 1024))  # multiple of 256 KiB
 ROOT_NAME = "Erabox"
 FOLDER_MIME = "application/vnd.google-apps.folder"
+# Erabox's own Desktop-app OAuth client. The release build writes it from a GitHub secret and
+# PyInstaller bundles it; local builds without it fall back to "bring your own key" setup.
+# (Google treats a desktop client secret as not confidential: PKCE protects the sign-in.)
+BUILTIN_CLIENT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) / "google_client.json"
 EXTRA_MIME = {".heic": "image/heic", ".heif": "image/heif", ".mov": "video/quicktime", ".m4v": "video/mp4"}
 
 
@@ -156,12 +160,20 @@ class Drive:
 
     # ------------------------------------------------------------ settings
     def client(self):
-        try:
-            data = json.loads(self.client_file.read_text(encoding="utf-8"))
-        except Exception:
-            return None
-        c = data.get("installed") or data.get("web") or data
-        return c if c.get("client_id") else None
+        """The OAuth client: a key the user loaded themselves wins, else the one built into the installer."""
+        for f in (self.client_file, BUILTIN_CLIENT):
+            try:
+                data = json.loads(f.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            c = data.get("installed") or data.get("web") or data
+            if c.get("client_id"):
+                return c
+        return None
+
+    def builtin(self):
+        """True when sign-in uses Erabox's own published Google app (no setup needed)."""
+        return not self.client_file.exists() and BUILTIN_CLIENT.exists()
 
     def set_client(self, text: str):
         try:
@@ -223,6 +235,8 @@ class Drive:
         if not pend:
             raise ValueError("This sign-in link is old. Go back to Erabox and click Connect again.")
         if error:
+            if error == "access_denied" and self.builtin():
+                raise ValueError("The Google sign-in was cancelled. Click Connect Google Drive to try again.")
             if error == "access_denied":
                 raise ValueError("Google blocked or cancelled the sign-in. If Google said the app is being tested, "
                                  "add your Gmail under Google Auth Platform > Audience > Test users, then connect again.")
@@ -557,7 +571,7 @@ class Drive:
                                        "url": f"https://drive.google.com/drive/folders/{fid}" if fid else None})
         return {
             "tree": tree,
-            "configured": bool(c), "client_id": (c or {}).get("client_id", "")[:12] + "…" if c else None,
+            "configured": bool(c), "builtin": self.builtin(), "client_id": (c or {}).get("client_id", "")[:12] + "…" if c else None,
             "connected": self.connected, "connecting": self.connecting, "account": self.account if self.connected else None,
             "quota": self.quota if self.connected else None, "paused": self.paused, "auto": self.auto,
             "error": self.error, "current": cur,

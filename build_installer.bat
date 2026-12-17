@@ -11,12 +11,17 @@ cd /d "%~dp0"
 python -m pip install --upgrade pip || goto :fail
 python -m pip install -r requirements.txt pyinstaller || goto :fail
 
+REM Put Erabox's Desktop-app OAuth client JSON in google_client.json (never committed)
+REM to build it in; without it, users load their own Google key.
+set GCLIENT=
+if exist google_client.json set GCLIENT=--add-data "google_client.json;."
+
 echo.
 echo === Building Erabox.exe ===
 python -m PyInstaller --noconfirm --clean --windowed --name Erabox ^
   --icon assets\erabox.ico ^
   --version-file version_info.txt ^
-  --add-data "ui;ui" ^
+  --add-data "ui;ui" %GCLIENT% ^
   --collect-all pillow_heif ^
   --collect-submodules send2trash ^
   --collect-submodules webview ^

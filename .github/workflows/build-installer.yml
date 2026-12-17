@@ -33,13 +33,27 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt pyinstaller
 
+      # Erabox's published Google sign-in (Desktop app OAuth client JSON), kept in the
+      # GOOGLE_OAUTH_CLIENT_JSON repository secret. Without it the app asks users for their own key.
       - name: Build Erabox.exe
-        run: >
-          python -m PyInstaller --noconfirm --clean --windowed --name Erabox
-          --icon assets/erabox.ico --version-file version_info.txt
-          --add-data "ui;ui" --collect-all pillow_heif
-          --collect-submodules send2trash --collect-submodules webview
-          erabox.py
+        shell: pwsh
+        env:
+          GOOGLE_OAUTH_CLIENT_JSON: ${{ secrets.GOOGLE_OAUTH_CLIENT_JSON }}
+        run: |
+          $extra = @()
+          if ($env:GOOGLE_OAUTH_CLIENT_JSON) {
+            [IO.File]::WriteAllText("google_client.json", $env:GOOGLE_OAUTH_CLIENT_JSON)
+            $extra = @("--add-data", "google_client.json;.")
+            Write-Host "Bundling Erabox's Google sign-in client."
+          } else {
+            Write-Host "::warning::GOOGLE_OAUTH_CLIENT_JSON secret not set: users must load their own Google key."
+          }
+          python -m PyInstaller --noconfirm --clean --windowed --name Erabox `
+            --icon assets/erabox.ico --version-file version_info.txt `
+            --add-data "ui;ui" @extra --collect-all pillow_heif `
+            --collect-submodules send2trash --collect-submodules webview `
+            erabox.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Install Inno Setup
         run: choco install innosetup --no-progress -y
