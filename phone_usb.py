@@ -109,13 +109,29 @@ function File-Name($f) {
 }
 
 if ($Mode -eq 'list') {
+  # Signatures of folders read before ("dev|dir" -> sig). A folder whose list of names hasn't changed
+  # is answered from Erabox's own record, skipping the slow per-file questions to the phone.
+  $known = @{}
+  if ($JobFile -and (Test-Path -LiteralPath $JobFile)) {
+    try { $c = Get-Content -Raw -Encoding UTF8 $JobFile | ConvertFrom-Json; foreach ($p in $c.PSObject.Properties) { $known[$p.Name] = [string]$p.Value } } catch {}
+  }
+  $md5 = [Security.Cryptography.MD5]::Create()
   $dcims = Get-Dcims
   foreach ($d in $dcims) {
     Emit @{ t = 'device'; dev = $d.dev }
     foreach ($sub in $d.folder.Items()) {
       $sf = $null; try { $sf = $sub.GetFolder } catch {}
       if ($null -eq $sf) { continue }
-      foreach ($f in $sf.Items()) {
+      $items = @(); foreach ($f in $sf.Items()) { $items += $f }
+      $names = @(); foreach ($f in $items) { $names += [string]$f.Name }
+      $joined = (($names | Sort-Object -CaseSensitive) -join '/')
+      $sig = [BitConverter]::ToString($md5.ComputeHash([Text.Encoding]::UTF8.GetBytes($joined))) + ':' + $names.Count
+      $key = [string]$d.dev + '|' + [string]$sub.Name
+      if ($known.ContainsKey($key) -and $known[$key] -eq $sig) {
+        Emit @{ t = 'cached'; dev = $d.dev; dir = $sub.Name; sig = $sig }
+        continue
+      }
+      foreach ($f in $items) {
         if ($f.IsFolder -and -not ([string]$f.Name -match '\.[A-Za-z0-9]{2,5}$')) { continue }
         $size = 0; try { $size = [int64]$f.Size } catch {}
         if (-not $size) { $s2 = Prop $f 'System.Size'; if ($s2) { $size = [int64]$s2 } }
@@ -125,6 +141,7 @@ if ($Mode -eq 'list') {
         if ($dm -is [datetime] -and $dm.Year -gt 1990) { $date = $dm.ToString('yyyy-MM-dd'); $ts = ([DateTimeOffset]$dm).ToUnixTimeSeconds() }
         Emit @{ t = 'file'; dev = $d.dev; dir = $sub.Name; name = (File-Name $f); size = $size; date = $date; ts = $ts }
       }
+      Emit @{ t = 'dirdone'; dev = $d.dev; dir = $sub.Name; sig = $sig }
     }
   }
   Emit @{ t = 'end' }
@@ -332,8 +349,20 @@ class UsbImport:
 
     def _scan(self):
         files, devices, locked, seen = [], [], [], []
+        # Folder cache: "dev|dir" -> {"sig": ..., "files": [...]} from earlier reads of this phone.
+        cache_file = self.data_dir / "usb_scan_cache.json"
         try:
-            self.proc = proc = self._spawn("list")
+            cache = json.loads(cache_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            cache = {}
+        sigs = self.data_dir / "usb_scan_sigs.json"
+        try:
+            sigs.write_text(json.dumps({k: v.get("sig", "") for k, v in cache.items()}), encoding="utf-8")
+        except OSError:
+            pass
+        pending, cached_dirs = {}, 0
+        try:
+            self.proc = proc = self._spawn("list", str(sigs))
             for ev in self._lines(proc):
                 t = ev.get("t")
                 if t == "device" and ev.get("dev") not in devices:
@@ -350,11 +379,32 @@ class UsbImport:
                         ev["size"] = int(ev.get("size") or 0)
                         ev["kind"] = "video" if ext in VIDEO_EXT else "photo"
                         files.append(ev)
+                        pending.setdefault(f"{ev['dev']}|{ev['dir']}", []).append(
+                            {k: ev.get(k) for k in ("name", "size", "date", "ts")})
                         if len(files) % 25 == 0:
                             with self.lock:
                                 self.state["found"] = len(files)
+                elif t == "dirdone":
+                    key = f"{ev.get('dev')}|{ev.get('dir')}"
+                    cache[key] = {"sig": ev.get("sig"), "files": pending.pop(key, [])}
+                elif t == "cached":
+                    key = f"{ev.get('dev')}|{ev.get('dir')}"
+                    for c in (cache.get(key) or {}).get("files", []):
+                        ext = os.path.splitext(c.get("name") or "")[1].lower()
+                        files.append({**c, "t": "file", "dev": ev.get("dev"), "dir": ev.get("dir"),
+                                      "kind": "video" if ext in VIDEO_EXT else "photo"})
+                    cached_dirs += 1
+                    with self.lock:
+                        self.state["found"] = len(files)
             err = proc.stderr.read().decode("utf-8", "replace").strip()
             proc.wait()
+            if devices:  # also after Cancel: a long first read is kept for next time
+                try:
+                    tmp = cache_file.with_suffix(".tmp")
+                    tmp.write_text(json.dumps(cache), encoding="utf-8")
+                    os.replace(tmp, cache_file)
+                except OSError:
+                    pass
         except FileNotFoundError:
             self.state = {"stage": "error", "error": "Windows PowerShell wasn't found on this PC."}
             return

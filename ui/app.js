@@ -681,7 +681,8 @@ function drawUsb(force) {
   if (st.stage === 'scanning') {
     body.innerHTML = `<div class="rstate"><span class="pulse"></span>Reading your phone… ${st.found ? plural(st.found, 'item') + ' found so far' : ''}</div>
       <div class="small">Keep the phone unlocked. The first read after you plug the phone in is slow, about 25 items a second, so a phone with 20,000 photos takes around 15 minutes.
-      This is a Windows limit, not Erabox: Windows has to ask the phone about every file one by one. Windows then remembers the list, so reading again before you unplug is much faster.</div>`;
+      This is a Windows limit, not Erabox: Windows has to ask the phone about every file one by one.
+      Erabox remembers what it read, so next time it only reads folders that changed (usually just the newest month), even after you unplug. If you cancel, what's been read so far is kept too.</div>`;
     if (U.drawn !== sig) { U.drawn = sig; btns.innerHTML = `<button id="uCancel">Cancel</button>`; $('#uCancel').onclick = () => safe(async () => { await api('usb/cancel', {}); await poll1(); drawUsb(); }); }
     return;
   }
