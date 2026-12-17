@@ -25,7 +25,34 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The small ffmpeg.exe that lets Erabox play iPhone (HEVC) videos without Windows' paid codec
+  # (see video.py). Cross-compiled on Linux, and cached until tools/build_ffmpeg.sh changes.
+  ffmpeg:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out code
+        run: git clone --depth 1 --branch "${{ github.ref_name }}" "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
+
+      - uses: actions/cache@v4
+        id: cache
+        with:
+          path: ffmpeg-bin
+          key: ffmpeg-win64-${{ hashFiles('tools/build_ffmpeg.sh') }}
+
+      - name: Build ffmpeg.exe
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q mingw-w64 nasm
+          tools/build_ffmpeg.sh ffmpeg-bin
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ffmpeg-win64
+          path: ffmpeg-bin/*
+
   build:
+    needs: ffmpeg
     runs-on: windows-latest
     steps:
       # This repository uses SHA-256 commit ids, which actions/checkout cannot fetch,
@@ -63,6 +90,11 @@ jobs:
           "release=$release" >> $env:GITHUB_OUTPUT
           "tag=$tag" >> $env:GITHUB_OUTPUT
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: ffmpeg-win64
+          path: ffmpeg-bin
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -90,6 +122,7 @@ jobs:
           python -m PyInstaller --noconfirm --clean --windowed --name Erabox `
             --icon assets/erabox.ico --version-file version_info.txt `
             --add-data "ui;ui" @extra --collect-all pillow_heif `
+            --add-binary "ffmpeg-bin/ffmpeg.exe;." --add-data "ffmpeg-bin/ffmpeg-LICENSE.txt;." `
             --collect-submodules send2trash --collect-submodules webview `
             erabox.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

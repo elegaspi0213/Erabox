@@ -146,6 +146,10 @@ main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 #vMedia img, #vMedia video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 #vMedia img.lo { filter: blur(6px); }
 #vMedia .verr { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: var(--muted); text-align: center; }
+#vMedia .verr > svg { width: 40px; height: 40px; }
+#vMedia .vbar { width: min(320px, 70%); height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+#vMedia .vbar i { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 3px; transition: width .4s; }
+#vMedia .vpct { font-variant-numeric: tabular-nums; }
 .vnav { position: absolute; top: 50%; transform: translateY(-50%); z-index: 2; width: 48px; height: 48px; border-radius: 50%; justify-content: center;
   background: rgba(30,33,37,.7); border: 0; }
 .vnav.prev { left: 12px; } .vnav.next { right: 12px; }

@@ -31,9 +31,10 @@ from urllib.parse import parse_qs, unquote, urlparse
 from cloud import AuthLost, CloudError, Drive
 from library import Library
 from phone_usb import UsbImport
+from video import Playback
 
 APP_NAME = "Erabox"
-APP_VERSION = "2.4.10"
+APP_VERSION = "2.5.0"
 LAN_PORT = 8765
 CHUNK = 1024 * 1024
 
@@ -303,6 +304,7 @@ class AppServer:
         self.phone = phone
         self.drive = drive
         self.settings = settings
+        self.playback = Playback(data_dir())
         self.key = secrets.token_urlsafe(18)
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), _app_handler(self))
         self.port = self.httpd.server_address[1]
@@ -363,6 +365,14 @@ class AppServer:
             return {"items": L.list(query.get("view", "all"), query.get("q", ""))}
         if path.startswith("photo/"):
             return L.detail(int(path.split("/")[1])) or {}
+        if path.startswith("video/"):
+            parts = path.split("/")
+            vpath, _, kind = L.path_of(int(parts[1]))
+            if not vpath or kind != "video":
+                raise KeyError(path)
+            if len(parts) > 2 and parts[2] == "convert":
+                self.playback.start(int(parts[1]), vpath)
+            return self.playback.info(int(parts[1]), vpath)
         if path == "duplicates":
             return {"groups": L.duplicates()}
         if path == "qr":
@@ -618,6 +628,11 @@ def _app_handler(app: AppServer):
                     return self._file(path, ctype)
                 pv = app.lib.preview_path(pid)
                 return self._file(pv) if pv else self._send(404, "", "text/plain")
+            if p.startswith("/play/"):
+                pid = int(p.split("/")[2])
+                path, ext, kind = app.lib.path_of(pid)
+                pv = app.playback.ready_path(pid, path) if path and kind == "video" else None
+                return self._file(pv, "video/mp4") if pv else self._send(404, "", "text/plain")
             if p.startswith("/api/"):
                 return self._api("GET", p[5:], {}, u)
             self._send(404, "Not found", "text/plain")

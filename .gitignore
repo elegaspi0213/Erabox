@@ -5,3 +5,4 @@ __pycache__/
 *.spec
 google_client.json
 msix-test/
+ffmpeg-bin/

@@ -566,11 +566,10 @@ function showViewer() {
   $('.vnav.prev').style.visibility = S.vIdx > 0 ? '' : 'hidden';
   $('.vnav.next').style.visibility = S.vIdx < S.items.length - 1 ? '' : 'hidden';
   const m = $('#vMedia');
+  m.dataset.vid = it.id;
   if (it.kind === 'video') {
-    m.innerHTML = `<video src="${viewURL(it)}" controls autoplay playsinline></video>`;
-    m.querySelector('video').onerror = () => {
-      m.innerHTML = `<div class="verr">${I.video}<div>This video's format can't play inside Erabox<br><small>(iPhone videos are often HEVC)</small></div><button data-vact="reveal">${I.folder}Show in folder</button></div>`;
-    };
+    m.innerHTML = '';
+    playVideo(m, it);
   } else {
     m.innerHTML = (it.thumb ? `<img class="lo" src="${thumbURL(it)}" alt="">` : '') + `<img class="hi" src="${viewURL(it)}" alt="">`;
     const hi = m.querySelector('.hi');
@@ -579,6 +578,43 @@ function showViewer() {
   }
   for (const d of [1, -1, 2]) { const n = S.items[S.vIdx + d]; if (n && n.kind === 'image') new Image().src = viewURL(n); }
   if (!$('#vPanel').hidden) loadInfo(it);
+}
+// Videos: play the file as it is when this PC can. iPhone HEVC videos need Windows' paid
+// HEVC codec, so for those Erabox makes a playable H.264 copy once (see video.py) and plays that.
+const HEVC_OK = (() => { try { return MediaSource.isTypeSupported('video/mp4; codecs="hvc1.2.4.L153.B0"'); } catch { return false; } })();
+const stillShowing = (m, it) => m.dataset.vid == it.id && !$('#viewer').hidden;
+const videoError = (m, msg) => {
+  m.innerHTML = `<div class="verr">${I.video}<div>This video can't play inside Erabox${msg ? `<br><small>${esc(msg)}</small>` : ''}</div><button data-vact="reveal">${I.folder}Show in folder</button></div>`;
+};
+async function playVideo(m, it) {
+  const info = await api('video/' + it.id).catch(() => null);
+  if (!stillShowing(m, it)) return;
+  if (info?.ready) return playConverted(m, it);
+  if (info?.hevc && !HEVC_OK && info.can_convert) return convertVideo(m, it);
+  m.innerHTML = `<video src="${viewURL(it)}" controls autoplay playsinline></video>`;
+  const v = m.querySelector('video');
+  const fallback = () => { if (stillShowing(m, it) && m.contains(v)) info?.can_convert ? convertVideo(m, it) : videoError(m); };
+  v.onerror = fallback;
+  v.onloadedmetadata = () => { if (!v.videoWidth) fallback(); };  // sound but no picture
+}
+function playConverted(m, it) {
+  m.innerHTML = `<video src="/play/${it.id}?k=${KEY}&v=${it.size}" controls autoplay playsinline></video>`;
+  m.querySelector('video').onerror = () => stillShowing(m, it) && videoError(m);
+}
+async function convertVideo(m, it) {
+  m.innerHTML = `<div class="verr vconv">${I.video}<div>Getting this video ready to play…<br><small>This PC can't play iPhone (HEVC) videos by itself, so Erabox makes a playable copy once.<br>Your original video isn't changed.</small></div>
+    <div class="vbar"><i></i></div><small class="vpct">Starting…</small></div>`;
+  let r = await api('video/' + it.id + '/convert', {}).catch(e => ({ state: 'error', error: e.message }));
+  while (r.state === 'running') {
+    if (!stillShowing(m, it)) return;  // it keeps converting in the background
+    const bar = m.querySelector('.vbar i'), pct = m.querySelector('.vpct');
+    if (bar) bar.style.width = Math.round(r.progress * 100) + '%';
+    if (pct) pct.textContent = r.progress >= 0.01 ? Math.round(r.progress * 100) + '%' : 'Starting…';
+    await new Promise(res => setTimeout(res, 400));
+    r = await api('video/' + it.id).catch(() => r);
+  }
+  if (!stillShowing(m, it)) return;
+  r.state === 'done' || r.ready ? playConverted(m, it) : videoError(m, r.error);
 }
 function step(d) {
   const n = S.vIdx + d;
