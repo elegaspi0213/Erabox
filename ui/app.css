@@ -150,6 +150,8 @@ main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 #vMedia .vbar { width: min(320px, 70%); height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
 #vMedia .vbar i { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 3px; transition: width .4s; }
 #vMedia .vpct { font-variant-numeric: tabular-nums; }
+#vMedia .vlive { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 1; padding: 5px 12px; border-radius: 999px;
+  background: rgba(0,0,0,.6); color: #fff; font-size: 12px; white-space: nowrap; pointer-events: none; }
 .vnav { position: absolute; top: 50%; transform: translateY(-50%); z-index: 2; width: 48px; height: 48px; border-radius: 50%; justify-content: center;
   background: rgba(30,33,37,.7); border: 0; }
 .vnav.prev { left: 12px; } .vnav.next { right: 12px; }

@@ -182,6 +182,7 @@ class Playback:
         return {"codec": p.get("codec"), "hevc": p.get("codec") in HEVC, "hdr": bool(p.get("hdr")),
                 "ready": ready, "can_convert": bool(find_ffmpeg()),
                 "state": "done" if ready else job.get("state"), "progress": job.get("progress", 0),
+                "playable": bool(job.get("playable")), "attempt": job.get("attempt", 0),
                 "error": job.get("error")}
 
     def start(self, pid, path):
@@ -205,14 +206,21 @@ class Playback:
         dur = info.get("duration") or 0
         out = self._out(pid, path)
         self.dir.mkdir(parents=True, exist_ok=True)
-        tmp = out.with_suffix(".part.mp4")
+        # ffmpeg writes a fragmented MP4 (a playable piece every second), so the window can
+        # start playing it while the rest is still converting (see stream()). At the end it is
+        # copied, without re-encoding, into a normal MP4 that can be seeked anywhere.
+        live = out.with_suffix(".live.mp4")
+        job["live"] = str(live)
         last_err = ""
-        for enc in _encoders():
+        for attempt, enc in enumerate(_encoders()):
+            job.update(attempt=attempt, playable=False)
             cmd = [ff, "-hide_banner", "-nostdin", "-y", "-loglevel", "error", "-hwaccel", "auto",
                    "-i", str(path), "-map", "0:v:0", "-map", "0:a:0?", "-vf", _filters(info.get("hdr")),
-                   *enc, "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
-                   "-c:a", "aac", "-b:a", "160k", "-ac", "2", "-movflags", "+faststart",
-                   "-progress", "pipe:1", "-nostats", str(tmp)]
+                   "-fpsmax", "30", *enc, "-g", "60",
+                   "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
+                   "-c:a", "aac", "-b:a", "160k", "-ac", "2",
+                   "-movflags", "empty_moov+default_base_moof", "-frag_duration", "1000000",
+                   "-progress", "pipe:1", "-nostats", str(live)]
             try:
                 p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                      stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
@@ -224,29 +232,82 @@ class Playback:
             t.start()
             for line in p.stdout:
                 m = re.match(rb"out_time_us=(\d+)", line)
-                if m and dur:
-                    job["progress"] = min(0.99, int(m.group(1)) / 1e6 / dur)
+                if m:
+                    done_s = int(m.group(1)) / 1e6
+                    if dur:
+                        job["progress"] = min(0.99, done_s / dur)
+                    # A couple of seconds are ready: the window can start playing.
+                    if done_s >= min(2.5, dur * 0.5 if dur else 2.5):
+                        job["playable"] = True
             p.wait()
             t.join(5)
-            if p.returncode == 0 and tmp.is_file() and tmp.stat().st_size > 0:
-                os.replace(tmp, out)
+            if p.returncode == 0 and live.is_file() and live.stat().st_size > 0:
+                job["encoded"] = True  # the live file is complete: stream() reads it to the end
+                job["playable"] = True
+                tmp = out.with_suffix(".part.mp4")
+                r = subprocess.run([ff, "-hide_banner", "-nostdin", "-y", "-loglevel", "error", "-i", str(live),
+                                    "-c", "copy", "-movflags", "+faststart", str(tmp)],
+                                   capture_output=True, stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
+                try:
+                    if r.returncode == 0 and tmp.stat().st_size > 0:
+                        os.replace(tmp, out)
+                    else:
+                        shutil.copyfile(live, out)  # the fragmented file plays too
+                except OSError as e:
+                    last_err = str(e)
+                    break
                 job.update(state="done", progress=1)
+                self._remove(live)
                 self._trim(keep=out)
                 return
             last_err = (b"".join(err).decode("utf-8", "replace").strip().splitlines() or ["ffmpeg failed"])[-1]
             job["progress"] = 0
+        self._remove(out.with_suffix(".part.mp4"))
+        job.update(state="error", error=last_err[:300], playable=False)
+
+    def stream(self, pid, write):
+        """Sends the copy that is still being made, as it grows. Returns False if there is none."""
+        job = self.jobs.get(pid)
+        if not job or not job.get("playable") or not job.get("live"):
+            return False
+        attempt = job.get("attempt")
         try:
-            tmp.unlink()
+            f = open(job["live"], "rb")
         except OSError:
-            pass
-        job.update(state="error", error=last_err[:300])
+            return False
+        with f:
+            idle = 0
+            while True:
+                chunk = f.read(256 * 1024)
+                if chunk:
+                    write(chunk)
+                    idle = 0
+                    continue
+                if job.get("encoded") or job.get("attempt") != attempt or job.get("state") == "error":
+                    return True
+                idle += 1
+                if idle > 1200:  # nothing new for 2 minutes
+                    return True
+                time.sleep(0.1)
+
+    @staticmethod
+    def _remove(f):
+        try:
+            os.unlink(f)
+        except OSError:
+            pass  # still open for streaming (Windows): _trim removes it later
 
     def _trim(self, keep=None):
         try:
-            files = sorted((f for f in self.dir.glob("*.mp4") if not f.name.endswith(".part.mp4")),
+            files = sorted((f for f in self.dir.glob("*.mp4") if not f.name.endswith((".part.mp4", ".live.mp4"))),
                            key=lambda f: f.stat().st_mtime, reverse=True)
         except OSError:
             return
+        for f in self.dir.glob("*.live.mp4"):  # leftovers from finished conversions
+            pid = f.name.split("-")[0]
+            job = self.jobs.get(int(pid)) if pid.isdigit() else None
+            if not job or job.get("state") != "running":
+                self._remove(f)
         total = 0
         for f in files:
             try:
