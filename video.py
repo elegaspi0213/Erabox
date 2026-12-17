@@ -12,6 +12,7 @@ The original file is never changed.
 """
 
 import hashlib
+import io
 import os
 import re
 import shutil
@@ -128,9 +129,9 @@ def find_ffmpeg():
     return shutil.which("ffmpeg")
 
 
-def _filters(hdr):
+def _filters(hdr, scale=None, fmt="nv12"):
     # Keep the long side at most 1920 px (ffmpeg has already turned portrait videos upright).
-    vf = ["scale=w='if(gte(iw,ih),min(1920,iw),-2)':h='if(gte(iw,ih),-2,min(1920,ih))'"]
+    vf = [scale or "scale=w='if(gte(iw,ih),min(1920,iw),-2)':h='if(gte(iw,ih),-2,min(1920,ih))'"]
     if hdr:
         # iPhone HDR is HLG in BT.2020. Read it as BT.2020 SDR and convert to BT.709: HLG is
         # made to look right on normal screens, so this gives natural colours without the
@@ -138,7 +139,7 @@ def _filters(hdr):
         vf.append("setparams=color_primaries=bt2020:color_trc=bt2020-10:colorspace=bt2020nc")
         vf.append("format=yuv420p10le")
         vf.append("colorspace=all=bt709:format=yuv420p:fast=1")
-    vf.append("format=nv12")
+    vf.append("format=" + fmt)
     return ",".join(vf)
 
 
@@ -149,6 +150,35 @@ def _encoders():
         return [["-c:v", env]]
     # The graphics card's encoder first (fast), then Microsoft's software encoder.
     return [["-c:v", "h264_mf", "-hw_encoding", "1", "-b:v", "8M"], ["-c:v", "h264_mf", "-b:v", "8M"]]
+
+
+def video_frame(path, short_side=360):
+    """One frame from about 1 s into the video, upright and in normal colours, as a PIL image
+    with the given short side. None if there is no ffmpeg or the frame can't be read."""
+    ff = find_ffmpeg()
+    if not ff:
+        return None
+    from PIL import Image  # only needed here
+    info = probe(path)
+    dur = info.get("duration") or 0
+    size = f"scale=w='if(gte(iw,ih),-2,{short_side})':h='if(gte(iw,ih),{short_side},-2)'"
+    vf = _filters(info.get("hdr"), size, "rgb24")
+    for at in ([min(1.0, dur / 3)] if dur else [1.0]) + [0]:
+        cmd = [ff, "-hide_banner", "-nostdin", "-loglevel", "error", "-ss", f"{at:.2f}", "-i", str(path),
+               "-map", "0:v:0", "-frames:v", "1", "-vf", vf, "-c:v", "ppm", "-f", "image2pipe", "pipe:1"]
+        try:
+            r = subprocess.run(cmd, capture_output=True, timeout=60, stdin=subprocess.DEVNULL,
+                               creationflags=NO_WINDOW)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        if r.returncode == 0 and r.stdout:
+            try:
+                im = Image.open(io.BytesIO(r.stdout))
+                im.load()
+                return im
+            except Exception:
+                pass
+    return None
 
 
 class Playback:

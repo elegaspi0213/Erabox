@@ -1,6 +1,6 @@
 @echo off
 REM ---------------------------------------------------------------------------
-REM  Builds installer\Output\Erabox-Setup-2.5.1.exe
+REM  Builds installer\Output\Erabox-Setup-2.5.2.exe
 REM  Needs (developer PC only, end users need nothing):
 REM    - Python 3.10+  (python.org, tick "Add python.exe to PATH")
 REM    - Inno Setup 6  (jrsoftware.org/isdl.php)
@@ -55,7 +55,7 @@ echo === Building the installer ===
 %ISCC% installer\Erabox.iss || goto :fail
 
 echo.
-echo Done! Installer: %~dp0installer\Output\Erabox-Setup-2.5.1.exe
+echo Done! Installer: %~dp0installer\Output\Erabox-Setup-2.5.2.exe
 pause
 exit /b 0
 

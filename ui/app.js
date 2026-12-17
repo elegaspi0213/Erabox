@@ -288,7 +288,7 @@ function render() {
 }
 
 function tile(it, i, cap = '') {
-  const media = it.kind === 'video'
+  const media = it.kind === 'video' && !it.thumb
     ? `<div class="ph">${I.video}<small>${esc(ext(it.name))}</small></div>`
     : it.thumb ? `<img loading="lazy" decoding="async" draggable="false" src="${thumbURL(it)}" alt="">`
       : `<div class="ph">${I.images}<small>${esc(ext(it.name))}</small></div>`;
@@ -591,7 +591,7 @@ async function playVideo(m, it) {
   if (!stillShowing(m, it)) return;
   if (info?.ready) return playConverted(m, it);
   if (info?.hevc && !HEVC_OK && info.can_convert) return convertVideo(m, it);
-  m.innerHTML = `<video src="${viewURL(it)}" controls autoplay playsinline></video>`;
+  m.innerHTML = `<video src="${viewURL(it)}"${it.thumb ? ` poster="${thumbURL(it)}"` : ""} controls autoplay playsinline></video>`;
   const v = m.querySelector('video');
   const fallback = () => { if (stillShowing(m, it) && m.contains(v)) info?.can_convert ? convertVideo(m, it) : videoError(m); };
   v.onerror = fallback;

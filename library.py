@@ -123,6 +123,8 @@ class Library:
         self._scan_lock = threading.Lock()
         self._rescan = False
         self.on_new = None  # callback(photo_id, source) for newly indexed files
+        self._vthumb_running = False
+        self._vthumb_failed = set()
         self._cache_size = (0, 0)
 
     # ------------------------------------------------------------------ db
@@ -257,6 +259,50 @@ class Library:
                 pass
         self.progress = {"done": 0, "total": 0}
         self.bump()
+        self.video_thumbs_async()
+
+    # --------------------------------------------------------- video thumbnails
+    def video_thumbs_async(self):
+        """Makes thumbnails for videos that have none, one at a time in the background
+        (a frame read with the bundled ffmpeg, see video.py), so scans stay fast."""
+        with self.lock:
+            if self._vthumb_running:
+                self._vthumb_again = True
+                return
+            self._vthumb_running = True
+            self._vthumb_again = False
+        threading.Thread(target=self._video_thumbs, daemon=True).start()
+
+    def _video_thumbs(self):
+        try:
+            from video import video_frame
+            while True:
+                rows = self.q("SELECT id, path FROM photos WHERE kind='video' AND thumb=0 ORDER BY taken DESC")
+                rows = [r for r in rows if r["id"] not in self._vthumb_failed]
+                for n, r in enumerate(rows, 1):
+                    im = video_frame(r["path"], THUMB_SHORT)
+                    if im is None:
+                        self._vthumb_failed.add(r["id"])
+                        continue
+                    im = im.convert("RGB")
+                    s = min(1.0, THUMB_LONG_MAX / max(im.size))
+                    if s < 1:
+                        im = im.resize((max(1, round(im.width * s)), max(1, round(im.height * s))), Image.LANCZOS)
+                    buf = io.BytesIO()
+                    im.save(buf, "JPEG", quality=82)
+                    (self.thumbs / f"{r['id']}.jpg").write_bytes(buf.getvalue())
+                    with self.lock:
+                        self.db.execute("UPDATE photos SET thumb=1 WHERE id=?", (r["id"],))
+                    if n % 6 == 0 or n == len(rows):
+                        self.bump()
+                with self.lock:
+                    if not self._vthumb_again:
+                        self._vthumb_running = False
+                        return
+                    self._vthumb_again = False
+        except Exception:
+            with self.lock:
+                self._vthumb_running = False
 
     def add_file(self, path, source="phone"):
         """Index a single new file (e.g. just received from a phone)."""
@@ -294,6 +340,8 @@ class Library:
             if meta["thumb_bytes"]:
                 (self.thumbs / f"{pid}.jpg").write_bytes(meta["thumb_bytes"])
             self.bump()
+            if meta["kind"] == "video":
+                self.video_thumbs_async()
             if new and self.on_new:
                 try:
                     self.on_new(pid, source)
