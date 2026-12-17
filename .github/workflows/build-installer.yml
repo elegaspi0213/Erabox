@@ -1,6 +1,6 @@
 # Builds Erabox-Setup.exe on GitHub's Windows machines.
 #  - Every push to main: the installer is attached to the workflow run (Actions tab > run > Artifacts).
-#  - Push a tag like v2.3.2: the installer is also published as a GitHub Release,
+#  - Push a tag like v2.3.3: the installer is also published as a GitHub Release,
 #    and copied to website/downloads/Erabox-Setup.exe on main so the Vercel site serves it.
 name: Build Windows installer
 
@@ -61,7 +61,7 @@ jobs:
       - name: Build installer
         shell: pwsh
         run: |
-          $ver = "2.3.2"
+          $ver = "2.3.3"
           if ("${{ github.ref_type }}" -eq "tag") { $ver = "${{ github.ref_name }}".TrimStart("v") }
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$ver" installer\Erabox.iss
 

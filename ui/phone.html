@@ -86,6 +86,16 @@ function update(){
                     (!busy && !q.length && done ? ' ✓' : '');
   fill.style.width = totalBytes ? (sentBytes / totalBytes * 100) + '%' : '0';
 }
+// The picker covers the page, so wait until the page is back in view (picker closed)
+// before saying photos are being prepared.
+let picking = false, pickStart = 0;
+function startPick(){ picking = true; pickStart = Date.now(); failBox.hidden = true; }
+function pageBack(){
+  if (!picking || document.visibilityState === 'hidden') return;
+  setTimeout(() => { if (picking) showPrep(); }, 400);
+}
+window.addEventListener('focus', pageBack);
+document.addEventListener('visibilitychange', pageBack);
 function showPrep(){
   prepStart = Date.now(); prepSlow.hidden = true; prepT.textContent = 'Getting your photos ready…';
   prep.hidden = false; clearInterval(prepTimer);
@@ -95,10 +105,10 @@ function showPrep(){
     if (t >= 150) prepSlow.hidden = false;
   }, 1000);
 }
-function hidePrep(){ clearInterval(prepTimer); prep.hidden = true; }
+function hidePrep(){ picking = false; clearInterval(prepTimer); prep.hidden = true; }
 // iOS cancels the whole pick, with no error, if any photo fails to copy (often: not enough free space).
 // It looks like a normal cancel, so only call it a failure when the picker was open for a while.
-function pickCancelled(){ const long = Date.now() - prepStart > 20000; hidePrep(); failBox.hidden = !long; }
+function pickCancelled(){ const long = Date.now() - pickStart > 20000; hidePrep(); failBox.hidden = !long; }
 function addFiles(files){
   hidePrep(); failBox.hidden = true;
   if (!files.length) return;
@@ -146,7 +156,7 @@ function next(){
 }
 for (const id of ['pick', 'pickf']) {
   const el = $(id);
-  el.addEventListener('click', showPrep);
+  el.addEventListener('click', startPick);
   el.addEventListener('cancel', pickCancelled);
   el.addEventListener('change', () => { addFiles([...el.files]); el.value = ''; });
 }
