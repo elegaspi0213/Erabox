@@ -116,6 +116,9 @@ def _read_trak(f, s, e, info):
 
 HEVC = {"hvc1", "hev1", "dvh1", "dvhe"}
 
+# Set while a video is being converted: thumbnails wait, so only one ffmpeg runs at a time.
+CONVERTING = threading.Event()
+
 
 # --------------------------------------------------------------------------- #
 def find_ffmpeg():
@@ -164,8 +167,11 @@ def video_frame(path, short_side=360):
     dur = info.get("duration") or 0
     size = f"scale=w='if(gte(iw,ih),-2,{short_side})':h='if(gte(iw,ih),{short_side},-2)'"
     vf = _filters(info.get("hdr"), size, "rgb24")
+    while CONVERTING.is_set():
+        time.sleep(1)
     for at in ([min(1.0, dur / 3)] if dur else [1.0]) + [0]:
-        cmd = [ff, "-hide_banner", "-nostdin", "-loglevel", "error", "-ss", f"{at:.2f}", "-i", str(path),
+        cmd = [ff, "-hide_banner", "-nostdin", "-loglevel", "error", "-threads", "2",
+               "-ss", f"{at:.2f}", "-i", str(path),
                "-map", "0:v:0", "-frames:v", "1", "-vf", vf, "-c:v", "ppm", "-f", "image2pipe", "pipe:1"]
         try:
             r = subprocess.run(cmd, capture_output=True, timeout=60, stdin=subprocess.DEVNULL,
@@ -217,7 +223,9 @@ class Playback:
                 "playable": bool(job.get("playable")), "attempt": job.get("attempt", 0),
                 "error": job.get("error")}
 
-    def start(self, pid, path):
+    def start(self, pid, path, prepare=False):
+        """Converts one video at a time: starting one stops any other conversion.
+        prepare=True (getting the next video ready) only starts when nothing else is converting."""
         with self.lock:
             if self.ready_path(pid, path):
                 self.jobs[pid] = {"state": "done", "progress": 1}
@@ -225,6 +233,11 @@ class Playback:
             job = self.jobs.get(pid)
             if job and job.get("state") == "running":
                 return job
+            others = [j for p, j in self.jobs.items() if p != pid and j.get("state") == "running"]
+            if prepare and others:
+                return {"state": None}
+            for j in others:
+                self._stop(j)
             ff = find_ffmpeg()
             if not ff:
                 self.jobs[pid] = {"state": "error", "error": "The video converter is missing. Reinstall Erabox."}
@@ -233,7 +246,32 @@ class Playback:
         threading.Thread(target=self._run, args=(pid, path, ff, job), daemon=True).start()
         return job
 
+    def cancel(self, pid):
+        with self.lock:
+            job = self.jobs.get(pid)
+            if job and job.get("state") == "running":
+                self._stop(job)
+
+    @staticmethod
+    def _stop(job):
+        job["cancel"] = True
+        p = job.get("proc")
+        if p and p.poll() is None:
+            try:
+                p.kill()
+            except OSError:
+                pass
+
     def _run(self, pid, path, ff, job):
+        CONVERTING.set()
+        try:
+            self._convert(pid, path, ff, job)
+        finally:
+            with self.lock:
+                if not any(j.get("state") == "running" for j in self.jobs.values()):
+                    CONVERTING.clear()
+
+    def _convert(self, pid, path, ff, job):
         info = probe(path)
         dur = info.get("duration") or 0
         out = self._out(pid, path)
@@ -248,8 +286,12 @@ class Playback:
         last_err = ""
         for attempt, enc in enumerate(_encoders()):
             job.update(attempt=attempt, playable=False)
+            if job.get("cancel"):
+                break
+            # -threads 4: HEVC decoding keeps a few frames per thread, so all cores would use
+            # a lot of memory for 4K video without being much faster.
             cmd = [ff, "-hide_banner", "-nostdin", "-y", "-loglevel", "error", "-hwaccel", "auto",
-                   "-i", str(path), "-map", "0:v:0", "-map", "0:a:0?", "-vf", _filters(info.get("hdr")),
+                   "-threads", "4", "-filter_threads", "2", "-i", str(path), "-map", "0:v:0", "-map", "0:a:0?", "-vf", _filters(info.get("hdr")),
                    "-fpsmax", "30", *enc, "-g", "60",
                    "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
                    "-c:a", "aac", "-b:a", "160k", "-ac", "2",
@@ -261,6 +303,9 @@ class Playback:
             except OSError as e:
                 last_err = str(e)
                 break
+            job["proc"] = p
+            if job.get("cancel"):
+                self._stop(job)
             err = []
             t = threading.Thread(target=lambda: err.append(p.stderr.read()), daemon=True)
             t.start()
@@ -275,6 +320,9 @@ class Playback:
                         job["playable"] = True
             p.wait()
             t.join(5)
+            job.pop("proc", None)
+            if job.get("cancel"):
+                break
             if p.returncode == 0 and live.is_file() and live.stat().st_size > 0:
                 job["encoded"] = True  # the live file is complete: stream() reads it to the end
                 job["playable"] = True
@@ -296,6 +344,10 @@ class Playback:
             last_err = (b"".join(err).decode("utf-8", "replace").strip().splitlines() or ["ffmpeg failed"])[-1]
             job["progress"] = 0
         self._remove(out.with_suffix(".part.mp4"))
+        if job.get("cancel"):
+            self._remove(live)
+            job.update(state="cancelled", playable=False, progress=0)
+            return
         job.update(state="error", error=last_err[:300], playable=False)
 
     def stream(self, pid, write):
@@ -316,7 +368,7 @@ class Playback:
                     write(chunk)
                     idle = 0
                     continue
-                if job.get("encoded") or job.get("attempt") != attempt or job.get("state") == "error":
+                if job.get("encoded") or job.get("attempt") != attempt or job.get("state") in ("error", "cancelled"):
                     return True
                 idle += 1
                 if idle > 1200:  # nothing new for 2 minutes
