@@ -597,16 +597,26 @@ async function playVideo(m, it) {
   v.onerror = fallback;
   v.onloadedmetadata = () => { if (!v.videoWidth) fallback(); };  // sound but no picture
 }
+// Once this video plays, get the next one in the list ready in the background.
+async function prepareNext(it) {
+  const i = S.items.findIndex(x => x.id === it.id), n = S.items[i + 1];
+  if (!n || n.kind !== 'video' || HEVC_OK) return;
+  const info = await api('video/' + n.id).catch(() => null);
+  if (info?.hevc && info.can_convert && !info.ready && !info.state) api('video/' + n.id + '/convert', {}).catch(() => {});
+}
 function playConverted(m, it) {
+  prepareNext(it);
   m.innerHTML = `<video src="/play/${it.id}?k=${KEY}&v=${it.size}" controls autoplay playsinline></video>`;
   m.querySelector('video').onerror = () => stillShowing(m, it) && videoError(m);
 }
-async function convertVideo(m, it) {
+async function convertVideo(m, it, tries = 0) {
   m.innerHTML = `<div class="verr vconv">${I.video}<div>Getting this video ready to play…<br><small>This PC can't play iPhone (HEVC) videos by itself, so Erabox makes a playable copy once.<br>Your original video isn't changed.</small></div>
     <div class="vbar"><i></i></div><small class="vpct">Starting…</small></div>`;
   let r = await api('video/' + it.id + '/convert', {}).catch(e => ({ state: 'error', error: e.message }));
+  let v = null;
   while (r.state === 'running') {
     if (!stillShowing(m, it)) return;  // it keeps converting in the background
+    if (r.playable && (!v || v.dataset.attempt != r.attempt)) v = playLive(m, it, r.attempt, tries);  // start watching while the rest converts
     const bar = m.querySelector('.vbar i'), pct = m.querySelector('.vpct');
     if (bar) bar.style.width = Math.round(r.progress * 100) + '%';
     if (pct) pct.textContent = r.progress >= 0.01 ? Math.round(r.progress * 100) + '%' : 'Starting…';
@@ -614,7 +624,27 @@ async function convertVideo(m, it) {
     r = await api('video/' + it.id).catch(() => r);
   }
   if (!stillShowing(m, it)) return;
-  r.state === 'done' || r.ready ? playConverted(m, it) : videoError(m, r.error);
+  if (r.state !== 'done' && !r.ready) return videoError(m, r.error);
+  if (!v || !m.contains(v)) return playConverted(m, it);
+  prepareNext(it);
+  // Finished while playing: move to the finished copy at the same moment, so seeking works.
+  const t = v.currentTime, paused = v.paused || v.ended;
+  v.dataset.final = 1;
+  m.querySelector('.vlive')?.remove();
+  v.src = `/play/${it.id}?k=${KEY}&v=${it.size}`;
+  v.addEventListener('loadedmetadata', () => { v.currentTime = Math.min(t, v.duration || t); if (!paused) v.play().catch(() => {}); }, { once: true });
+  v.onerror = () => stillShowing(m, it) && m.contains(v) && videoError(m);
+}
+function playLive(m, it, attempt, tries) {
+  m.innerHTML = `<video src="/play/${it.id}?k=${KEY}&v=${it.size}&live=${attempt}" controls autoplay playsinline></video>
+    <div class="vlive">Still preparing <span class="vpct"></span>: you can skip ahead once it's done</div>`;
+  const v = m.querySelector('video');
+  v.dataset.attempt = attempt;
+  v.onerror = () => {
+    if (!stillShowing(m, it) || !m.contains(v) || v.dataset.final) return;
+    tries < 2 ? convertVideo(m, it, tries + 1) : videoError(m);
+  };
+  return v;
 }
 function step(d) {
   const n = S.vIdx + d;

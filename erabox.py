@@ -34,7 +34,7 @@ from phone_usb import UsbImport
 from video import Playback
 
 APP_NAME = "Erabox"
-APP_VERSION = "2.5.0"
+APP_VERSION = "2.5.1"
 LAN_PORT = 8765
 CHUNK = 1024 * 1024
 
@@ -586,6 +586,24 @@ def _app_handler(app: AppServer):
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 pass
 
+        def _live(self, pid):
+            """A video that is still converting: send it as it grows (no length, no seeking)."""
+            job = app.playback.jobs.get(pid)
+            if not job or not job.get("playable"):
+                return self._send(404, "", "text/plain")
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", "video/mp4")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                if self.command == "HEAD":
+                    return
+                app.playback.stream(pid, self.wfile.write)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                pass
+            self.close_connection = True
+
         # -- routing --
         def do_HEAD(self):
             self.do_GET()
@@ -632,7 +650,11 @@ def _app_handler(app: AppServer):
                 pid = int(p.split("/")[2])
                 path, ext, kind = app.lib.path_of(pid)
                 pv = app.playback.ready_path(pid, path) if path and kind == "video" else None
-                return self._file(pv, "video/mp4") if pv else self._send(404, "", "text/plain")
+                if pv:
+                    return self._file(pv, "video/mp4")
+                if path and kind == "video" and "live" in u.query:
+                    return self._live(pid)
+                return self._send(404, "", "text/plain")
             if p.startswith("/api/"):
                 return self._api("GET", p[5:], {}, u)
             self._send(404, "Not found", "text/plain")
