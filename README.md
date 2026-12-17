@@ -8,7 +8,7 @@ helps you organize thousands of photos, and backs them up to Google Drive.
 ---
 
 ## For people using Erabox
-1. Download **Erabox-Setup-2.4.7.exe** and run it.
+1. Download **Erabox-Setup-2.4.8.exe** and run it.
 2. Click through the setup. It adds Start Menu and desktop shortcuts, allows Erabox through the
    firewall on private Wi-Fi, and can start Erabox with Windows if you tick that box.
 3. Uninstall it from **Settings → Apps** like any other app. Your photo files are never deleted.
@@ -37,7 +37,7 @@ Google sign-in from `%LOCALAPPDATA%\PhotoDrop` to `%LOCALAPPDATA%\Erabox`, and r
 
 ### Option B: build on your PC
 Install **Python 3.10+** (tick *Add to PATH*) and **Inno Setup 6**, then double-click
-**`build_installer.bat`**. Output: `installer\Output\Erabox-Setup-2.4.7.exe`.
+**`build_installer.bat`**. Output: `installer\Output\Erabox-Setup-2.4.8.exe`.
 
 ### Code signing (removes the SmartScreen warning)
 Sign `dist\Erabox\Erabox.exe` and the setup file with a code-signing certificate:
