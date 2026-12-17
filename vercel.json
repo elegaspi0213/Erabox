@@ -6,13 +6,6 @@
   "outputDirectory": "website",
   "cleanUrls": true,
   "trailingSlash": false,
-  "redirects": [
-    {
-      "source": "/download",
-      "destination": "/downloads/Erabox-Setup.exe",
-      "permanent": false
-    }
-  ],
   "headers": [
     {
       "source": "/downloads/(.*)",

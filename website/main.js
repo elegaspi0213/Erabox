@@ -121,3 +121,73 @@
     });
   });
 })();
+
+// Magical star trail that follows the mouse (desktop only, off for reduced motion)
+(() => {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches || !matchMedia('(pointer:fine)').matches) return;
+  const cv = document.createElement('canvas');
+  cv.className = 'sparkle-canvas';
+  cv.setAttribute('aria-hidden', 'true');
+  document.body.appendChild(cv);
+  const ctx = cv.getContext('2d');
+  let W = 0, H = 0, dpr = 1;
+  const size = () => {
+    dpr = Math.min(2, devicePixelRatio || 1);
+    W = innerWidth; H = innerHeight;
+    cv.width = W * dpr; cv.height = H * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  };
+  size(); addEventListener('resize', size);
+
+  const colors = ['#ffd35a', '#ff8fb4', '#ffffff', '#b9a4ff', '#8fd3ff'];
+  const parts = [];
+  let last = null, running = false;
+
+  const star = (x, y, r, rot) => {
+    ctx.save(); ctx.translate(x, y); ctx.rotate(rot); ctx.beginPath();
+    for (let i = 0; i < 4; i++) {
+      ctx.lineTo(0, -r); ctx.quadraticCurveTo(0, 0, r, 0);
+      ctx.rotate(Math.PI / 2);
+    }
+    ctx.closePath(); ctx.fill(); ctx.restore();
+  };
+
+  const spawn = (x, y, n) => {
+    for (let i = 0; i < n; i++) {
+      parts.push({
+        x: x + (Math.random() - .5) * 6, y: y + (Math.random() - .5) * 6,
+        vx: (Math.random() - .5) * 1.2, vy: Math.random() * .8 + .2,
+        r: Math.random() * 5 + 3, rot: Math.random() * Math.PI, vr: (Math.random() - .5) * .2,
+        life: 1, decay: Math.random() * .018 + .014,
+        c: colors[(Math.random() * colors.length) | 0], dot: Math.random() < .35
+      });
+    }
+    if (parts.length > 220) parts.splice(0, parts.length - 220);
+    if (!running) { running = true; requestAnimationFrame(tick); }
+  };
+
+  addEventListener('pointermove', e => {
+    if (e.pointerType !== 'mouse') return;
+    const x = e.clientX, y = e.clientY;
+    const d = last ? Math.hypot(x - last.x, y - last.y) : 0;
+    last = { x, y };
+    if (d > 2) spawn(x, y, Math.min(3, 1 + (d / 18) | 0));
+  }, { passive: true });
+  addEventListener('pointerdown', e => { if (e.pointerType === 'mouse') spawn(e.clientX, e.clientY, 14); });
+
+  function tick() {
+    ctx.clearRect(0, 0, W, H);
+    for (let i = parts.length - 1; i >= 0; i--) {
+      const p = parts[i];
+      p.x += p.vx; p.y += p.vy; p.vy += .03; p.rot += p.vr; p.life -= p.decay;
+      if (p.life <= 0) { parts.splice(i, 1); continue; }
+      ctx.globalAlpha = p.life;
+      ctx.fillStyle = p.c;
+      ctx.shadowColor = p.c; ctx.shadowBlur = 8;
+      if (p.dot) { ctx.beginPath(); ctx.arc(p.x, p.y, p.r * .3 * p.life + .6, 0, 6.283); ctx.fill(); }
+      else star(p.x, p.y, p.r * p.life, p.rot);
+    }
+    ctx.globalAlpha = 1;
+    if (parts.length) requestAnimationFrame(tick); else running = false;
+  }
+})();
