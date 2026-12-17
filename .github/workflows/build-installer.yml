@@ -224,7 +224,9 @@ jobs:
             git checkout -f -B main origin/main
             New-Item -ItemType Directory -Force website/downloads | Out-Null
             Copy-Item $exe website/downloads/Erabox-Setup.exe -Force
-            git add -f website/downloads/Erabox-Setup.exe
+            # download.html reads this to save the file as Erabox-Setup-<version>.exe
+            Set-Content -Path website/downloads/latest.json -Value "{`"version`":`"$ver`"}" -NoNewline
+            git add -f website/downloads/Erabox-Setup.exe website/downloads/latest.json
             git commit -m "Website: Erabox $ver installer"
             git push origin main
             if ($LASTEXITCODE -eq 0) { exit 0 }
