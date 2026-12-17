@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Erabox</title>
+<style>
+:root{color-scheme:light dark;--bg:#f4f5f7;--card:#fff;--text:#111;--muted:#6b7280;--accent:#2563eb;--ok:#16a34a;--bad:#dc2626}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1115;--card:#1a1d23;--text:#f2f3f5;--muted:#9aa1ac}}
+*{box-sizing:border-box}
+body{margin:0;font:16px -apple-system,system-ui,sans-serif;background:var(--bg);color:var(--text);
+  padding:28px 18px calc(28px + env(safe-area-inset-bottom))}
+h1{font-size:26px;margin:0 0 4px}
+.sub{color:var(--muted);margin:0 0 22px;font-size:15px}
+.sub.off{color:var(--bad)}
+.btn,.alt{position:relative;overflow:hidden;display:block;text-align:center}
+.btn{width:100%;padding:18px;border-radius:14px;background:var(--accent);color:#fff;font-size:18px;font-weight:600}
+.alt{margin:14px 0 24px;color:var(--accent);font-size:15px}
+.btn input,.alt input{position:absolute;inset:0;opacity:0;width:100%;height:100%}
+.summary{font-weight:600;margin:0 0 10px}
+.bar{height:8px;background:rgba(127,127,127,.2);border-radius:4px;overflow:hidden;margin-bottom:18px}
+.bar>i{display:block;height:100%;width:0;background:var(--accent);transition:width .15s}
+ul{list-style:none;padding:0;margin:0}
+li{background:var(--card);border-radius:12px;padding:12px 14px;margin-bottom:8px;display:flex;gap:10px;align-items:center}
+li .n{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}
+li .s{font-size:13px;color:var(--muted);white-space:nowrap}
+li.ok .s{color:var(--ok)} li.bad .s{color:var(--bad)}
+.tip{color:var(--muted);font-size:13px;margin-top:22px;line-height:1.45}
+</style></head><body>
+<h1>Erabox</h1>
+<p class="sub" id="conn">Connected to your PC</p>
+<label class="btn">Choose photos &amp; videos<input id="pick" type="file" accept="image/*,video/*" multiple></label>
+<label class="alt">or pick from Files<input id="pickf" type="file" multiple></label>
+<div id="prog" hidden><p class="summary" id="sum"></p><div class="bar"><i id="fill"></i></div></div>
+<ul id="list"></ul>
+<p class="tip">Keep this page open and the screen on until every item says "Sent". Files go straight into Erabox on your PC over Wi-Fi. Works on iPhone and Android.</p>
+<script>
+const base = location.pathname.replace(/\/+$/, '');
+const $ = id => document.getElementById(id);
+const list = $('list'), sum = $('sum'), fill = $('fill'), prog = $('prog'), conn = $('conn');
+let q = [], busy = false, added = 0, done = 0, failed = 0, totalBytes = 0, sentBytes = 0;
+
+const pad = n => String(n).padStart(2, '0');
+function fmt(b){const u=['B','KB','MB','GB'];let i=0;while(b>=1024&&i<3){b/=1024;i++}return (i?b.toFixed(1):b)+' '+u[i]}
+function guessExt(t){return ({'image/jpeg':'.jpg','image/heic':'.heic','image/png':'.png','image/gif':'.gif',
+  'video/quicktime':'.mov','video/mp4':'.mp4'})[t]||''}
+function niceName(f){
+  let name = f.name || 'file';
+  // Safari often names gallery picks "image.jpg" - give them a dated name instead.
+  if (/^(image|video|file)(\.\w+)?$/i.test(name)) {
+    const d = new Date(f.lastModified || Date.now());
+    const ext = (name.match(/\.\w+$/) || [guessExt(f.type)])[0];
+    name = 'IMG_' + d.getFullYear() + pad(d.getMonth()+1) + pad(d.getDate()) + '_' +
+           pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds()) + ext;
+  }
+  return name;
+}
+function update(){
+  sum.textContent = done + ' of ' + added + ' sent' + (failed ? ' · ' + failed + ' failed' : '') +
+                    (!busy && !q.length && done ? ' ✓' : '');
+  fill.style.width = totalBytes ? (sentBytes / totalBytes * 100) + '%' : '0';
+}
+function addFiles(files){
+  for (const f of files) {
+    const li = document.createElement('li');
+    const n = document.createElement('span'); n.className = 'n'; n.textContent = niceName(f);
+    const s = document.createElement('span'); s.className = 's'; s.textContent = 'Waiting…';
+    li.append(n, s); list.appendChild(li);
+    q.push({f, li, s}); added++; totalBytes += f.size;
+  }
+  prog.hidden = false; update();
+  if (!busy) next();
+}
+function next(){
+  const item = q.shift();
+  if (!item) { busy = false; update(); return; }
+  busy = true; update();
+  const {f, li, s} = item;
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST', base + '/upload?name=' + encodeURIComponent(niceName(f)) + '&lm=' + (f.lastModified || ''));
+  let last = 0;
+  xhr.upload.onprogress = e => {
+    if (!e.lengthComputable) return;
+    sentBytes += e.loaded - last; last = e.loaded;
+    s.textContent = Math.round(e.loaded / e.total * 100) + '%'; update();
+  };
+  const finish = (ok, msg) => {
+    sentBytes += f.size - last; li.className = ok ? 'ok' : 'bad'; s.textContent = msg;
+    ok ? done++ : failed++; next();
+  };
+  xhr.onload = () => xhr.status === 200 ? finish(true, 'Sent ✓ ' + fmt(f.size)) : finish(false, 'Failed');
+  xhr.onerror = () => finish(false, 'Failed – check Wi-Fi');
+  xhr.send(f);
+}
+for (const id of ['pick', 'pickf']) {
+  const el = $(id);
+  el.addEventListener('change', () => { addFiles([...el.files]); el.value = ''; });
+}
+setInterval(() => {
+  fetch(base + '/ping', {cache: 'no-store'})
+    .then(r => { if (!r.ok) throw 0; conn.textContent = 'Connected to your PC'; conn.className = 'sub'; })
+    .catch(() => { conn.textContent = "Can't reach your PC – is Erabox still open?"; conn.className = 'sub off'; });
+}, 5000);
+</script>
+</body></html>

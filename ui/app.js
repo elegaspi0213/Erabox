@@ -1,0 +1,1132 @@
+'use strict';
+/* Erabox gallery UI */
+
+const KEY = new URLSearchParams(location.search).get('k') || '';
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pad = n => String(n).padStart(2, '0');
+
+const svg = (inner, extra = '') => `<svg viewBox="0 0 24 24" ${extra}>${inner}</svg>`;
+const I = {
+  images: svg('<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m21 15-4.5-4.5L6 21"/>'),
+  heart: svg('<path d="M19.5 12.6 12 20l-7.5-7.4A4.9 4.9 0 0 1 12 6.1a4.9 4.9 0 0 1 7.5 6.5Z"/>'),
+  video: svg('<rect x="2.5" y="5" width="14" height="14" rx="2.5"/><path d="m16.5 10 5-3v10l-5-3"/>'),
+  play: svg('<path d="M7 4.5v15l12.5-7.5Z"/>'),
+  phone: svg('<rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M11 18h2"/>'),
+  clock: svg('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
+  copy: svg('<rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M16 8V5.5A2.5 2.5 0 0 0 13.5 3h-8A2.5 2.5 0 0 0 3 5.5v8A2.5 2.5 0 0 0 5.5 16H8"/>'),
+  zap: svg('<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>'),
+  album: svg('<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M4 20.5A2.5 2.5 0 0 0 6.5 23H20v-5"/>'),
+  albumAdd: svg('<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M12 7v7M8.5 10.5h7"/>'),
+  folder: svg('<path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2.5h7.5A2.5 2.5 0 0 1 21 10v7.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/>'),
+  sort: svg('<path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2.5h7.5A2.5 2.5 0 0 1 21 10v7.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/><path d="M9 14h6m-2.5-2.5L15 14l-2.5 2.5"/>'),
+  plus: svg('<path d="M12 5v14M5 12h14"/>'),
+  x: svg('<path d="M6 6l12 12M18 6 6 18"/>'),
+  trash: svg('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12.5A2 2 0 0 0 9 21h6a2 2 0 0 0 2-1.5L18 7M9 7V4h6v3"/>'),
+  info: svg('<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>'),
+  search: svg('<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>'),
+  check: svg('<path d="m5 12.5 4.5 4.5L19 7.5"/>'),
+  left: svg('<path d="m15 5-7 7 7 7"/>'),
+  right: svg('<path d="m9 5 7 7-7 7"/>'),
+  refresh: svg('<path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/>'),
+  minus: svg('<path d="M5 12h14"/>'),
+  edit: svg('<path d="M4 20h4L19 9l-4-4L4 16z"/>'),
+  cloud: svg('<path d="M7 18.5a4.5 4.5 0 0 1-.6-9A6 6 0 0 1 18 8.2a4.2 4.2 0 0 1-.5 10.3z"/>'),
+  cloudUp: svg('<path d="M7 18.5a4.5 4.5 0 0 1-.6-9A6 6 0 0 1 18 8.2a4.2 4.2 0 0 1-.5 10.3z"/><path d="M12 16v-5m-2.2 2.2L12 11l2.2 2.2"/>'),
+  cloudOk: svg('<path d="M7 18.5a4.5 4.5 0 0 1-.6-9A6 6 0 0 1 18 8.2a4.2 4.2 0 0 1-.5 10.3z"/><path d="m9.3 13.6 1.9 1.9 3.6-3.8"/>'),
+  disk: svg('<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 14h18M7 17h.01"/>'),
+  pause: svg('<path d="M9 5v14M15 5v14"/>'),
+  ext: svg('<path d="M14 4h6v6M20 4l-9 9M18 14v4.5A1.5 1.5 0 0 1 16.5 20h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10"/>'),
+  warn: svg('<path d="M12 3 2.5 20h19z"/><path d="M12 10v4.5M12 17.5v.01"/>'),
+  palette: svg('<path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.8-.8 1.8-1.8 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-1 .8-1.8 1.8-1.8H17a4 4 0 0 0 4-4C21 6.6 17 3 12 3Z"/><circle cx="7.5" cy="11" r="1.1"/><circle cx="10" cy="7" r="1.1"/><circle cx="14.5" cy="7" r="1.1"/>'),
+  big: svg('<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8 16V8l4 5 4-5v8"/>'),
+};
+
+const S = {
+  view: 'all', q: '', items: [], index: new Map(), sel: new Set(), anchor: -1,
+  status: null, version: -1, stale: false, lastLoad: 0, groups: [],
+  vIdx: -1, quick: false, dirty: false, recv: null,
+};
+
+/* ---------------- helpers ---------------- */
+async function api(path, body) {
+  const r = await fetch('/api/' + path, {
+    method: body ? 'POST' : 'GET',
+    headers: { 'X-Key': KEY, 'Content-Type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+const thumbURL = it => `/thumb/${it.id}?k=${KEY}&v=${it.size}`;
+const viewURL = it => `/view/${it.id}?k=${KEY}&v=${it.size}`;
+const toItem = a => ({ id: a[0], taken: a[1], w: a[2], h: a[3], kind: a[4], fav: a[5], name: a[6], size: a[7], added: a[8], thumb: a[9], cloud: a[10] });
+const fmtSize = b => { const u = ['B', 'KB', 'MB', 'GB']; let i = 0; while (b >= 1024 && i < 3) { b /= 1024; i++; } return (i ? b.toFixed(1) : b) + ' ' + u[i]; };
+const ext = n => (n.match(/\.(\w+)$/) || ['', ''])[1];
+const F_MONTH = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' });
+const F_DAY = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+const F_DAYY = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+const F_FULL = new Intl.DateTimeFormat(undefined, { dateStyle: 'full', timeStyle: 'short' });
+const dayKey = t => { const d = new Date(t * 1000); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+const dayLabel = d => (d.getFullYear() === new Date().getFullYear() ? F_DAY : F_DAYY).format(d);
+const plural = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? '' : 's'}`;
+
+function toast(msg, bad = false) {
+  const t = document.createElement('div');
+  t.className = 'toast' + (bad ? ' bad' : '');
+  t.textContent = msg;
+  $('#toasts').appendChild(t);
+  setTimeout(() => t.remove(), bad ? 6000 : 3200);
+}
+async function safe(fn) {
+  try { return await fn(); } catch (e) { toast(e.message || String(e), true); }
+}
+
+/* ---------------- modal ---------------- */
+let modalClose = null;
+function openModal(html, cls = '') {
+  const c = $('#modalCard');
+  c.className = cls; c.innerHTML = html;
+  $('#modal').hidden = false;
+  return c;
+}
+function closeModal(result) {
+  $('#modal').hidden = true;
+  $('#modalCard').innerHTML = '';
+  S.recv = null;
+  const f = modalClose; modalClose = null;
+  if (f) f(result);
+}
+$('#modal').addEventListener('mousedown', e => { if (e.target.id === 'modal') closeModal(null); });
+
+function confirmBox(title, html, ok = 'OK', danger = false) {
+  return new Promise(res => {
+    const c = openModal(`<h2>${esc(title)}</h2><p>${html}</p><div class="mbtns"><button data-r="0">Cancel</button><button class="primary" data-r="1" ${danger ? 'style="background:var(--danger);border-color:var(--danger)"' : ''}>${esc(ok)}</button></div>`);
+    modalClose = res;
+    c.querySelectorAll('[data-r]').forEach(b => b.onclick = () => closeModal(b.dataset.r === '1'));
+    c.querySelector('[data-r="1"]').focus();
+  });
+}
+function promptBox(title, label, value = '', ok = 'Save') {
+  return new Promise(res => {
+    const c = openModal(`<h2>${esc(title)}</h2><label class="field"><span>${esc(label)}</span><input id="pIn" value="${esc(value)}"></label><div class="mbtns"><button data-r="0">Cancel</button><button class="primary" data-r="1">${esc(ok)}</button></div>`);
+    modalClose = res;
+    const inp = c.querySelector('#pIn');
+    const done = v => closeModal(v ? inp.value.trim() || null : null);
+    c.querySelector('[data-r="0"]').onclick = () => done(false);
+    c.querySelector('[data-r="1"]').onclick = () => done(true);
+    inp.onkeydown = e => { if (e.key === 'Enter') done(true); };
+    inp.focus(); inp.select();
+  });
+}
+
+/* ---------------- status / sidebar ---------------- */
+const VIEWS = {
+  all: ['All photos', 'images'], favorites: ['Favorites', 'heart'], videos: ['Videos', 'video'],
+  screenshots: ['Screenshots', 'phone'], recent: ['Recently added', 'clock'], duplicates: ['Duplicates', 'copy'],
+  largest: ['Largest files', 'big'], notbacked: ['Not backed up yet', 'cloud'],
+  drive: ['Google Drive', 'cloud'], storage: ['Storage', 'disk'],
+};
+const PAGES = new Set(['drive', 'storage']);
+function viewTitle() {
+  if (VIEWS[S.view]) return VIEWS[S.view][0];
+  const [kind, id] = S.view.split(':');
+  const list = kind === 'album' ? S.status?.albums : S.status?.folders;
+  return list?.find(x => String(x.id) === id)?.name || (kind === 'album' ? 'Album' : 'Folder');
+}
+
+function renderNav() {
+  const st = S.status; if (!st) return;
+  const c = st.counts;
+  const item = (v, icon, label, n, extra = '', title = '') =>
+    `<button class="nav ${S.view === v ? 'on' : ''}" data-view="${esc(v)}" ${title ? `title="${esc(title)}"` : ''}>${I[icon]}<span>${esc(label)}</span>${extra}${n != null ? `<em>${n.toLocaleString()}</em>` : ''}</button>`;
+  let h = '<div class="navh">Library</div>'
+    + item('all', 'images', 'All photos', c.all) + item('favorites', 'heart', 'Favorites', c.favorites)
+    + item('videos', 'video', 'Videos', c.videos) + item('screenshots', 'phone', 'Screenshots', c.screenshots)
+    + item('recent', 'clock', 'Recently added', c.recent)
+    + '<div class="navh">Cleanup</div>' + item('duplicates', 'copy', 'Duplicates', null)
+    + item('largest', 'big', 'Largest files', null)
+    + `<button class="nav" data-act="quick">${I.zap}<span>Quick sort</span></button>`
+    + '<div class="navh">Backup</div>' + driveNavItem()
+    + item('storage', 'disk', 'Storage', null)
+    + `<div class="navh">Albums<button class="mini" data-act="newAlbum" title="New album">${I.plus}</button></div>`
+    + (st.albums.length ? st.albums.map(a => item('album:' + a.id, 'album', a.name, a.count)).join('')
+      : '<div class="navempty">Select photos, then “Add to album”.</div>')
+    + `<div id="dropNewAlbum" class="nav dropnew">${I.plus}<span>Drop here: new album</span></div>`
+    + `<div class="navh">Folders<button class="mini" data-act="addFolder" title="Add a folder from this PC">${I.plus}</button></div>`
+    + st.folders.map(f => item('folder:' + f.id, 'folder', f.name, f.count, f.online ? '' : '<i class="off" title="Folder not found">!</i>', f.path)).join('');
+  $('#nav').innerHTML = h;
+}
+function driveNavItem() {
+  const d = S.status.drive, c = S.status.counts.cloud;
+  let extra = '';
+  if (d.connected) {
+    if (d.paused) extra = '<i class="dstate">paused</i>';
+    else if (c.queued) extra = `<i class="dstate up">${I.cloudUp}${c.queued.toLocaleString()}</i>`;
+    else if (c.error) extra = `<i class="off" title="Some uploads failed">!</i>`;
+    else extra = `<i class="dstate ok" title="All queued photos are backed up">${I.cloudOk}</i>`;
+  } else extra = '<i class="dstate">off</i>';
+  return `<button class="nav ${S.view === 'drive' ? 'on' : ''}" data-view="drive">${I.cloud}<span>Google Drive</span>${extra}</button>`;
+}
+function renderStorageCard() {
+  const st = S.status, el = $('#storageCard');
+  const d = st.disk;
+  if (!d) { el.hidden = true; return; }
+  const usedPct = (1 - d.free / d.total) * 100, low = d.free / d.total < 0.1;
+  el.hidden = false;
+  el.classList.toggle('on', S.view === 'storage');
+  el.innerHTML = `<div class="sc-top"><span>${I.disk}${esc(d.label)} drive</span><b class="${low ? 'low' : ''}">${fmtSize(d.free)} free</b></div>
+    <div class="meter sm"><i style="width:${usedPct.toFixed(1)}%" class="${low ? 'low' : ''}"></i></div>
+    <div class="sc-bot">Library ${fmtSize(st.counts.bytes)} · ${st.counts.all.toLocaleString()} items</div>`;
+}
+function renderIndexing() {
+  const p = S.status.indexing, el = $('#indexing');
+  if (!p.total) { el.hidden = true; return; }
+  el.hidden = false;
+  el.innerHTML = `Indexing ${p.done.toLocaleString()} / ${p.total.toLocaleString()}…<div class="bar"><i style="width:${(p.done / p.total * 100).toFixed(1)}%"></i></div>`;
+}
+
+async function poll() {
+  try {
+    const st = await api('status');
+    const first = !S.status;
+    S.status = st;
+    if (first) applyTheme(st.theme, false);
+    renderNav(); renderIndexing(); renderStorageCard();
+    if (S.recv) drawReceive();
+    if (S.view === 'drive' && $('#viewer').hidden) renderPage();
+    if (first) { S.version = st.version; await load(); }
+    else if (st.version !== S.version) { S.version = st.version; S.stale = true; }
+    const busy = st.indexing.total > 0;
+    const wait = S.view === 'storage' ? 8000 : busy ? 5000 : 900;
+    if (S.stale && $('#viewer').hidden && S.view !== 'duplicates' && S.view !== 'drive' && Date.now() - S.lastLoad > wait) {
+      S.stale = false; load(true);
+    }
+  } catch (e) { /* app is closing or busy */ }
+  setTimeout(poll, 1500);
+}
+
+/* ---------------- loading & rendering ---------------- */
+async function load(keepScroll = false) {
+  const sc = $('#content').scrollTop;
+  S.lastLoad = Date.now();
+  if (PAGES.has(S.view)) {
+    S.items = []; S.index = new Map();
+    if (S.view === 'storage') S.stats = await api('stats');
+    renderPage();
+    if (keepScroll) $('#content').scrollTop = sc;
+    return;
+  }
+  if (S.view === 'duplicates') {
+    const [d, all] = await Promise.all([api('duplicates'), api('photos?view=all')]);
+    const byId = new Map(all.items.map(a => [a[0], toItem(a)]));
+    S.groups = d.groups.map(g => ({ ...g, ids: g.ids.filter(id => byId.has(id)) })).filter(g => g.ids.length > 1);
+    S.items = S.groups.flatMap(g => g.ids.map(id => byId.get(id)));
+  } else {
+    const r = await api(`photos?view=${encodeURIComponent(S.view)}&q=${encodeURIComponent(S.q)}`);
+    S.items = r.items.map(toItem);
+  }
+  S.index = new Map(S.items.map((it, i) => [it.id, i]));
+  for (const id of [...S.sel]) if (!S.index.has(id)) S.sel.delete(id);
+  render();
+  $('#content').scrollTop = keepScroll ? sc : 0;
+}
+
+function render() {
+  $('#viewTitle').textContent = viewTitle();
+  $('#viewCount').textContent = S.view === 'duplicates'
+    ? (S.groups.length ? plural(S.groups.length, 'group') : '')
+    : plural(S.items.length, 'item');
+  renderViewActions();
+  const el = $('#content');
+  if (!S.items.length) el.innerHTML = emptyState();
+  else el.innerHTML = S.view === 'duplicates' ? renderDupes() : S.view === 'largest' ? renderFlat() : renderTimeline();
+  updateSel();
+}
+
+function tile(it, i, cap = '') {
+  const media = it.kind === 'video'
+    ? `<div class="ph">${I.video}<small>${esc(ext(it.name))}</small></div>`
+    : it.thumb ? `<img loading="lazy" decoding="async" draggable="false" src="${thumbURL(it)}" alt="">`
+      : `<div class="ph">${I.images}<small>${esc(ext(it.name))}</small></div>`;
+  return `<div class="tile${S.sel.has(it.id) ? ' sel' : ''}" data-i="${i}" title="${esc(it.name)}">${media}`
+    + (it.kind === 'video' ? `<span class="badge vid">${I.play}</span>` : '')
+    + (it.fav ? `<span class="badge fav">${I.heart}</span>` : '')
+    + (it.cloud === 'done' ? `<span class="badge cl" title="Backed up to Google Drive">${I.cloudOk}</span>`
+      : it.cloud === 'queued' ? `<span class="badge cl q" title="Waiting to upload">${I.cloudUp}</span>`
+      : it.cloud === 'error' ? `<span class="badge cl err" title="Upload failed">${I.warn}</span>` : '')
+    + `<button class="chk" tabindex="-1">${I.check}</button>${cap}</div>`;
+}
+
+function renderTimeline() {
+  const useAdded = S.view === 'recent';
+  const tOf = it => (useAdded ? it.added : it.taken) || 0;
+  const monthCount = new Map();
+  for (const it of S.items) { const d = new Date(tOf(it) * 1000); const k = d.getFullYear() * 100 + d.getMonth(); monthCount.set(k, (monthCount.get(k) || 0) + 1); }
+  let h = '', curM = null, curD = null;
+  S.items.forEach((it, i) => {
+    const t = tOf(it), d = new Date(t * 1000), mk = d.getFullYear() * 100 + d.getMonth(), dk = dayKey(t);
+    if (mk !== curM) {
+      if (curD !== null) h += '</div></div>';
+      if (curM !== null) h += '</div></section>';
+      h += `<section class="month"><h2>${esc(F_MONTH.format(d))}<span>${plural(monthCount.get(mk), 'item')}</span></h2><div class="days">`;
+      curM = mk; curD = null;
+    }
+    if (dk !== curD) {
+      if (curD !== null) h += '</div></div>';
+      h += `<div class="day"><h3><button class="daysel" title="Select this day">${I.check}</button><span>${esc(dayLabel(d))}</span>${useAdded ? '<small>· added</small>' : ''}</h3><div class="grid">`;
+      curD = dk;
+    }
+    h += tile(it, i);
+  });
+  return h + '</div></div></div></section>';
+}
+
+function renderFlat() {
+  const total = S.items.reduce((n, it) => n + (it.size || 0), 0);
+  let h = `<div class="dupehead"><div>Your biggest files first. Together these ${plural(S.items.length, 'item')} take <b>${fmtSize(total)}</b>. Big videos are usually the fastest way to free up space.</div></div><div class="grid">`;
+  S.items.forEach((it, i) => { h += tile(it, i, `<div class="cap"><b class="sz">${fmtSize(it.size)}</b>${it.w ? ` · ${it.w}×${it.h}` : ''}</div>`); });
+  return h + '</div>';
+}
+
+function renderDupes() {
+  const extras = S.groups.reduce((n, g) => n + g.ids.length - 1, 0);
+  let h = `<div class="dupehead"><div><b>${plural(S.groups.length, 'group')}</b> of duplicates or look-alikes · <b>${plural(extras, 'extra copy').replace('copys', 'copies')}</b> you could remove. The best version of each (highest resolution, favorites first) is marked.</div><button class="primary" data-act="selectExtras">${I.check}Select extras</button></div>`;
+  let i = 0;
+  for (const g of S.groups) {
+    h += `<div class="dupe"><h3><span class="tag ${g.kind}">${g.kind === 'exact' ? 'Exact copies' : 'Look alike'}</span>${esc(dayLabel(new Date(g.taken * 1000)))} · ${g.ids.length} photos</h3><div class="grid">`;
+    g.ids.forEach((_, k) => {
+      const it = S.items[i];
+      h += tile(it, i, `<div class="cap">${k === 0 ? '<b>Best</b> · ' : ''}${it.w && it.h ? `${it.w}×${it.h} · ` : ''}${fmtSize(it.size)}</div>`);
+      i++;
+    });
+    h += '</div></div>';
+  }
+  return h;
+}
+
+function emptyState() {
+  const box = (icon, title, text, btns = '') => `<div class="empty"><div class="big">${I[icon]}</div><h2>${esc(title)}</h2><p>${text}</p><div class="row">${btns}</div></div>`;
+  if (S.q) return box('search', 'No matches', `Nothing matches “${esc(S.q)}”. Try a file name, a date like <code>2024-05</code>, a month like <code>December</code>, a camera or an album name.`);
+  const recv = `<button class="primary" data-act="receive">${I.phone}Receive from phone</button>`;
+  const add = `<button data-act="addFolder">${I.folder}Add a folder</button>`;
+  switch (S.view) {
+    case 'favorites': return box('heart', 'No favorites yet', 'Open a photo and press <kbd>F</kbd>, or select photos and click Favorite.');
+    case 'videos': return box('video', 'No videos', 'Videos you receive or add from folders show up here.');
+    case 'screenshots': return box('phone', 'No screenshots', 'Screenshots are detected automatically, so they\'re easy to clean up in bulk.');
+    case 'recent': return box('clock', 'Nothing new', 'Photos added in the last 30 days appear here.', recv);
+    case 'duplicates': return box('check', 'No duplicates found', 'Your library has no exact copies or look-alike photos right now.');
+  }
+  if (S.view.startsWith('album:')) return box('album', 'This album is empty', 'Select photos anywhere in your library, then choose “Add to album”.');
+  if (S.status?.indexing.total) return box('refresh', 'Indexing your photos…', 'Thumbnails appear here as they\'re ready.');
+  return box('images', 'No photos yet', 'Send photos from your iPhone or Android phone, or add a folder that already has photos on this PC.', recv + add);
+}
+
+function renderViewActions() {
+  const v = S.view; let h = '';
+  if (v === 'storage') h = `<button class="ghost" data-act="reloadDupes">${I.refresh}Refresh</button>`;
+  else if (v.startsWith('album:')) h = `<button class="ghost" data-act="renameAlbum">${I.edit}Rename</button><button class="ghost danger" data-act="deleteAlbum">${I.trash}Delete album</button>`;
+  else if (v.startsWith('folder:')) h = `<button class="ghost" data-act="rescan">${I.refresh}Rescan</button><button class="ghost" data-act="removeFolder">${I.minus}Remove from library</button>`;
+  else if (v === 'duplicates') h = `<button class="ghost" data-act="reloadDupes">${I.refresh}Refresh</button>`;
+  $('#viewActions').innerHTML = h;
+}
+
+/* ---------------- selection ---------------- */
+function toggle(i, shift) {
+  const it = S.items[i]; if (!it) return;
+  if (shift && S.anchor >= 0) {
+    const [a, b] = [Math.min(S.anchor, i), Math.max(S.anchor, i)];
+    for (let k = a; k <= b; k++) S.sel.add(S.items[k].id);
+  } else {
+    S.sel.has(it.id) ? S.sel.delete(it.id) : S.sel.add(it.id);
+    S.anchor = i;
+  }
+  updateSel();
+}
+function updateSel() {
+  for (const t of $$('#content .tile')) {
+    const on = S.sel.has(S.items[+t.dataset.i]?.id);
+    t.classList.toggle('sel', on);
+    t.draggable = on; // selected photos can be dragged onto an album, Favorites or Google Drive
+  }
+  for (const d of $$('#content .day')) {
+    const ts = d.querySelectorAll('.tile');
+    d.classList.toggle('allsel', ts.length > 0 && [...ts].every(t => t.classList.contains('sel')));
+  }
+  const n = S.sel.size;
+  document.body.classList.toggle('selecting', n > 0);
+  $('#selbar').hidden = !n;
+  let bytes = 0;
+  for (const id of S.sel) bytes += S.items[S.index.get(id)]?.size || 0;
+  $('#selCount').innerHTML = `${n.toLocaleString()} selected <small>${fmtSize(bytes)}</small>`;
+  const allFav = n && [...S.sel].every(id => S.items[S.index.get(id)]?.fav);
+  $('[data-sel="fav"]').innerHTML = `${I.heart}${allFav ? 'Unfavorite' : 'Favorite'}`;
+  $('[data-sel="unalbum"]').hidden = !S.view.startsWith('album:');
+}
+function selectDay(dayEl) {
+  const idx = [...dayEl.querySelectorAll('.tile')].map(t => +t.dataset.i);
+  const all = idx.every(i => S.sel.has(S.items[i].id));
+  idx.forEach(i => all ? S.sel.delete(S.items[i].id) : S.sel.add(S.items[i].id));
+  updateSel();
+}
+function clearSel() { S.sel.clear(); S.anchor = -1; updateSel(); }
+
+/* ---------------- actions ---------------- */
+async function refreshAll() { await load(true); }
+
+async function setFav(ids, value) {
+  await api('fav', { ids, value });
+  ids.forEach(id => { const it = S.items[S.index.get(id)]; if (it) it.fav = value ? 1 : 0; });
+}
+async function trashIds(ids, ask = true) {
+  if (!ids.length) return false;
+  if (ask && !await confirmBox('Move to Recycle Bin?', `${plural(ids.length, 'item')} will be moved to the Windows Recycle Bin. You can restore them from there.`, 'Move to Recycle Bin', true)) return false;
+  const r = await api('trash', { ids });
+  toast(`Moved ${plural(r.trashed, 'item')} to the Recycle Bin` + (r.errors.length ? ` · ${r.errors.length} failed` : ''), !!r.errors.length);
+  return r.trashed > 0;
+}
+function albumPicker(ids) {
+  const albums = S.status.albums;
+  const c = openModal(`<h2>Add ${plural(ids.length, 'item')} to an album</h2>
+    ${albums.length ? `<div class="alist">${albums.map(a => `<button class="arow" data-aid="${a.id}">${I.album}<span>${esc(a.name)}</span><em>${a.count}</em></button>`).join('')}</div>` : '<p>No albums yet. Create your first one:</p>'}
+    <div class="newrow"><input id="naName" placeholder="New album name"><button class="primary" id="naBtn">${I.plus}Create</button></div>
+    <div class="mbtns"><button data-r="0">Cancel</button></div>`);
+  c.querySelector('[data-r="0"]').onclick = () => closeModal();
+  c.querySelectorAll('[data-aid]').forEach(b => b.onclick = () => safe(async () => {
+    await api('albums/add', { album: +b.dataset.aid, ids });
+    closeModal(); toast(`Added to “${albums.find(a => a.id === +b.dataset.aid).name}”`); refreshAll();
+  }));
+  const create = () => safe(async () => {
+    const name = c.querySelector('#naName').value.trim(); if (!name) return;
+    await api('albums/create', { name, ids });
+    closeModal(); toast(`Created “${name}” with ${plural(ids.length, 'item')}`); refreshAll();
+  });
+  c.querySelector('#naBtn').onclick = create;
+  c.querySelector('#naName').onkeydown = e => { if (e.key === 'Enter') create(); };
+  if (!albums.length) c.querySelector('#naName').focus();
+}
+async function organizeIds(ids) {
+  const plan = await api('organize', { ids, dry_run: true });
+  if (!plan.count) { toast('Already sorted. Nothing to move.'); return; }
+  const ok = await confirmBox('Sort into Year / Month folders?',
+    `This moves <b>${plural(plan.count, 'file')}</b> on disk into Year / Month folders inside their library folder, for example:<br><code>${esc(plan.example)}</code><br><br>Albums and favorites stay as they are.`, 'Move files');
+  if (!ok) return;
+  const r = await api('organize', { ids, dry_run: false });
+  toast(`Moved ${plural(r.moved, 'file')}` + (r.errors.length ? ` · ${r.errors.length} failed: ${r.errors[0]}` : ''), !!r.errors.length);
+  refreshAll();
+}
+async function pickFolderPath(title) {
+  const r = await api('folders/pick', {});
+  if (r.native) return r.path || null;
+  return promptBox(title, 'Paste the full folder path, e.g. C:\\Users\\you\\Pictures');
+}
+
+const actions = {
+  receive: openReceive,
+  quick: () => startQuick(),
+  async newAlbum() {
+    const name = await promptBox('New album', 'Album name', '', 'Create');
+    if (!name) return;
+    const r = await api('albums/create', { name, ids: [...S.sel] });
+    toast(`Created “${name}”`); await poll1(); go('album:' + r.id);
+  },
+  async addFolder() {
+    const p = await pickFolderPath('Add a folder');
+    if (!p) return;
+    await api('folders/add', { path: p });
+    toast('Folder added. Indexing photos…'); await poll1();
+  },
+  async renameAlbum() {
+    const id = +S.view.split(':')[1];
+    const name = await promptBox('Rename album', 'Album name', viewTitle());
+    if (!name) return;
+    await api('albums/rename', { album: id, name }); await poll1(); render();
+  },
+  async deleteAlbum() {
+    const id = +S.view.split(':')[1];
+    if (!await confirmBox('Delete album?', `“${esc(viewTitle())}” will be deleted. The photos stay in your library.`, 'Delete album', true)) return;
+    await api('albums/delete', { album: id }); toast('Album deleted'); await poll1(); go('all');
+  },
+  async removeFolder() {
+    const id = +S.view.split(':')[1];
+    if (!await confirmBox('Remove folder from library?', `“${esc(viewTitle())}” will no longer show in Erabox. <b>The files stay on your PC.</b>`, 'Remove')) return;
+    await api('folders/remove', { id }); toast('Folder removed from library'); await poll1(); go('all');
+  },
+  async rescan() { await api('rescan', {}); toast('Rescanning…'); },
+  async reloadDupes() { await load(true); },
+  selectExtras() {
+    let i = 0;
+    for (const g of S.groups) { g.ids.forEach((_, k) => { if (k > 0) S.sel.add(S.items[i].id); i++; }); }
+    updateSel();
+    toast(`Selected ${plural(S.sel.size, 'extra')}. Review, then click Recycle Bin.`);
+  },
+};
+async function poll1() {
+  S.status = await api('status'); renderNav(); renderIndexing();
+}
+function go(view) {
+  if (view === S.view) return;
+  S.view = view; S.sel.clear(); S.anchor = -1;
+  if (view === 'duplicates') { S.q = ''; $('#search').value = ''; }
+  renderNav();
+  $('#content').innerHTML = '';
+  safe(() => load());
+}
+
+const selActions = {
+  fav: () => safe(async () => {
+    const ids = [...S.sel]; const allFav = ids.every(id => S.items[S.index.get(id)]?.fav);
+    await setFav(ids, !allFav);
+    toast(allFav ? 'Removed from favorites' : `Added ${plural(ids.length, 'item')} to favorites`);
+    refreshAll();
+  }),
+  album: () => albumPicker([...S.sel]),
+  unalbum: () => safe(async () => {
+    const ids = [...S.sel];
+    await api('albums/remove', { album: +S.view.split(':')[1], ids });
+    toast(`Removed ${plural(ids.length, 'item')} from the album`); clearSel(); refreshAll();
+  }),
+  organize: () => safe(() => organizeIds([...S.sel])),
+  drive: () => safe(async () => {
+    if (!S.status.drive.connected) { go('drive'); toast('Connect Google Drive first, then upload.'); return; }
+    const ids = [...S.sel];
+    const r = await api('drive/upload', { ids });
+    toast(`Uploading ${plural(ids.length, 'item')} to My Drive › Erabox (sorted by year & month)`);
+    clearSel(); refreshAll();
+  }),
+  trash: () => safe(async () => { if (await trashIds([...S.sel])) { clearSel(); refreshAll(); } }),
+  clear: clearSel,
+};
+
+/* ---------------- viewer ---------------- */
+function openViewer(i, quick = false) {
+  if (!S.items[i]) return;
+  S.vIdx = i; S.quick = quick;
+  $('#viewer').hidden = false; $('#vHint').hidden = !quick;
+  showViewer();
+}
+function startQuick() {
+  if (!S.items.length) { toast('No photos in this view to sort.'); return; }
+  openViewer(0, true);
+}
+function closeViewer() {
+  $('#viewer').hidden = true; S.quick = false; $('#vMedia').innerHTML = '';
+  if (S.dirty) { S.dirty = false; refreshAll(); }
+}
+function showViewer() {
+  const it = S.items[S.vIdx];
+  if (!it) { closeViewer(); return; }
+  $('#vName').textContent = it.name;
+  $('#vDate').textContent = F_FULL.format(new Date(it.taken * 1000));
+  $('#vCounter').textContent = `${(S.vIdx + 1).toLocaleString()} / ${S.items.length.toLocaleString()}`;
+  $('#vFav').classList.toggle('on', !!it.fav);
+  $('.vnav.prev').style.visibility = S.vIdx > 0 ? '' : 'hidden';
+  $('.vnav.next').style.visibility = S.vIdx < S.items.length - 1 ? '' : 'hidden';
+  const m = $('#vMedia');
+  if (it.kind === 'video') {
+    m.innerHTML = `<video src="${viewURL(it)}" controls autoplay playsinline></video>`;
+    m.querySelector('video').onerror = () => {
+      m.innerHTML = `<div class="verr">${I.video}<div>This video's format can't play inside Erabox<br><small>(iPhone videos are often HEVC)</small></div><button data-vact="reveal">${I.folder}Show in folder</button></div>`;
+    };
+  } else {
+    m.innerHTML = (it.thumb ? `<img class="lo" src="${thumbURL(it)}" alt="">` : '') + `<img class="hi" src="${viewURL(it)}" alt="">`;
+    const hi = m.querySelector('.hi');
+    hi.onload = () => m.querySelector('.lo')?.remove();
+    hi.onerror = () => { m.querySelector('.lo') || (m.innerHTML = `<div class="verr">${I.images}<div>Can't display this file</div><button data-vact="reveal">${I.folder}Show in folder</button></div>`); };
+  }
+  for (const d of [1, -1, 2]) { const n = S.items[S.vIdx + d]; if (n && n.kind === 'image') new Image().src = viewURL(n); }
+  if (!$('#vPanel').hidden) loadInfo(it);
+}
+function step(d) {
+  const n = S.vIdx + d;
+  if (n < 0) return;
+  if (n >= S.items.length) {
+    if (S.quick) { toast('All done! You reached the end of this view.'); closeViewer(); }
+    return;
+  }
+  S.vIdx = n; showViewer();
+}
+async function loadInfo(it) {
+  const p = $('#vPanel');
+  const d = await api('photo/' + it.id).catch(() => null);
+  if (!d || S.items[S.vIdx]?.id !== it.id) return;
+  const row = (k, v) => v ? `<div><dt>${k}</dt><dd>${v}</dd></div>` : '';
+  p.innerHTML = `<h4>Details</h4><dl>
+    ${row('Taken', esc(F_FULL.format(new Date(d.taken * 1000))))}
+    ${row('File', esc(d.name))}
+    ${row('Size', `${fmtSize(d.size)}${d.width ? ` · ${d.width} × ${d.height}` : ''}${d.width ? ` · ${(d.width * d.height / 1e6).toFixed(1)} MP` : ''}`)}
+    ${row('Camera', esc([d.make, d.model].filter(Boolean).join(' ')))}
+    ${row('Albums', d.albums.length ? `<div class="chips">${d.albums.map(a => `<span class="chip">${esc(a.name)}</span>`).join('')}</div>` : '')}
+    ${row('Location', `<code>${esc(d.path)}</code>`)}
+    ${row('Added', d.source === 'phone' ? 'Received from phone' : 'Found in folder')}
+    ${row('Google Drive', d.cloud_state === 'done' ? `Backed up to<br><span class="dpath">Erabox › ${driveRel(d.taken)}</span> · <a href="#" data-drive-file="${esc(d.cloud_id)}">open in Drive</a>`
+      : d.cloud_state === 'queued' ? 'Waiting to upload' : d.cloud_state === 'error' ? `Failed: ${esc(d.cloud_error || '')}` : 'Not backed up')}
+  </dl><div class="mbtns" style="justify-content:flex-start"><button data-vact="reveal">${I.folder}Show in folder</button></div>`;
+}
+const vActions = {
+  async fav() {
+    const it = S.items[S.vIdx]; if (!it) return;
+    await setFav([it.id], !it.fav); S.dirty = true;
+    $('#vFav').classList.toggle('on', !!it.fav);
+    if (S.quick && it.fav) step(1);
+  },
+  async trash() {
+    const it = S.items[S.vIdx]; if (!it) return;
+    if (!await trashIds([it.id], false)) return;
+    S.items.splice(S.vIdx, 1); S.sel.delete(it.id);
+    S.index = new Map(S.items.map((x, i) => [x.id, i]));
+    S.dirty = true;
+    if (S.vIdx >= S.items.length) S.vIdx = S.items.length - 1;
+    if (S.vIdx < 0) closeViewer(); else showViewer();
+  },
+  album() { const it = S.items[S.vIdx]; if (it) albumPicker([it.id]); },
+  info() {
+    const p = $('#vPanel'); p.hidden = !p.hidden;
+    if (!p.hidden) loadInfo(S.items[S.vIdx]);
+  },
+  reveal() { const it = S.items[S.vIdx]; if (it) api('reveal', { id: it.id }); },
+};
+
+/* ---------------- receive from phone ---------------- */
+function openReceive() {
+  const st = S.status.phone;
+  openModal(`<div class="recv"><div class="qrbox"><canvas id="qr" width="250" height="250"></canvas></div><div class="rinfo">
+    <h2>Send photos from your phone</h2>
+    <ol><li>Connect the phone to the <b>same Wi-Fi</b> as this PC.</li>
+    <li>Scan the code with the camera (iPhone or Android).</li>
+    <li>Tap <b>Choose photos &amp; videos</b> and pick from your gallery.</li></ol>
+    <div class="urlrow"><input id="rUrl" readonly><button id="rCopy">Copy</button></div>
+    <div class="rrow">Network <select id="rIp"></select><button class="ghost" id="rNew" title="Make a new link; the old one stops working">New link</button></div>
+    <div class="rrow">Saving to <code id="rDir"></code><button class="ghost" id="rDir2">Change</button></div>
+    <div id="rState" class="rstate"></div>
+    <div class="small">Phone not connecting? Make sure Windows treats your Wi-Fi as a <b>Private</b> network, and that Erabox is allowed through the firewall.</div>
+  </div></div><div class="mbtns"><button id="rDone">Done</button></div>`, 'wide');
+  S.recv = { base: st.received, visits: st.visits, url: null };
+  $('#rDone').onclick = () => closeModal();
+  $('#rCopy').onclick = () => { navigator.clipboard?.writeText($('#rUrl').value); toast('Link copied'); };
+  $('#rIp').onchange = e => safe(async () => { await api('phone/ip', { ip: e.target.value }); await poll1(); drawReceive(); });
+  $('#rNew').onclick = () => safe(async () => { await api('phone/newlink', {}); await poll1(); drawReceive(); toast('New link made. Scan the new code.'); });
+  $('#rDir2').onclick = () => safe(async () => {
+    const p = await pickFolderPath('Save received photos to'); if (!p) return;
+    await api('phone/savedir', { path: p }); await poll1(); drawReceive();
+  });
+  drawReceive();
+}
+async function drawReceive() {
+  const R = S.recv; if (!R || !$('#qr')) return;
+  const p = S.status.phone;
+  if (R.url !== p.url) {
+    R.url = p.url;
+    $('#rUrl').value = p.url;
+    $('#rIp').innerHTML = p.ips.map(ip => `<option ${ip === p.ip ? 'selected' : ''}>${esc(ip)}</option>`).join('');
+    const r = await api('qr?text=' + encodeURIComponent(p.url)).catch(() => ({}));
+    drawQR($('#qr'), r.matrix);
+  }
+  $('#rDir').textContent = p.save_dir;
+  const st = $('#rState'), got = p.received - R.base;
+  if (p.error && got <= 0) { st.className = 'rstate bad'; st.textContent = 'Problem: ' + p.error; }
+  else if (got > 0) { st.className = 'rstate ok'; st.innerHTML = `${I.check} Received ${plural(got, 'file')}. They're in your library now.`; }
+  else if (p.visits > R.visits) { st.className = 'rstate ok'; st.innerHTML = `<span class="pulse"></span>${esc(p.device || 'Phone')} connected. Choose photos on the phone.`; }
+  else { st.className = 'rstate'; st.innerHTML = '<span class="pulse"></span>Waiting for your phone…'; }
+}
+function drawQR(canvas, m) {
+  const ctx = canvas.getContext('2d'), size = canvas.width;
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, size, size);
+  if (!m) { ctx.fillStyle = '#333'; ctx.font = '14px Segoe UI'; ctx.fillText('QR unavailable: use the link', 18, size / 2); return; }
+  const n = m.length, cell = Math.floor(size / n), off = Math.floor((size - cell * n) / 2);
+  ctx.fillStyle = '#000';
+  m.forEach((row, y) => row.forEach((v, x) => { if (v) ctx.fillRect(off + x * cell, off + y * cell, cell, cell); }));
+}
+
+/* ---------------- themes ---------------- */
+const THEMES = [
+  ['dark', 'Dark', '#0e0f11', '#15171a', '#5b8cff', '#e9eaec'],
+  ['light', 'Light', '#f4f5f7', '#ffffff', '#3e6ae6', '#16181c'],
+  ['purple', 'Purple', '#110c1b', '#221a33', '#9a6bff', '#efeafb'],
+  ['blue', 'Blue', '#0a111e', '#142139', '#3a9bff', '#e6eefb'],
+  ['yellow', 'Yellow', '#fbf7ec', '#f5eedb', '#f2b200', '#2a2413'],
+];
+function applyTheme(t, save = true) {
+  if (!THEMES.some(x => x[0] === t)) t = 'dark';
+  document.documentElement.dataset.theme = t;
+  try { localStorage.setItem('erabox.theme', t); } catch (e) { /* no storage */ }
+  if (save) api('settings/theme', { theme: t }).catch(() => {});
+}
+function openThemes() {
+  const cur = document.documentElement.dataset.theme || 'dark';
+  const c = openModal(`<h2>Theme</h2><p>Pick how Erabox looks. The photo viewer always stays dark so photos look their best.</p>
+    <div class="themes">${THEMES.map(([id, name, bg, panel, accent, text]) => `
+      <button class="theme-opt ${cur === id ? 'on' : ''}" data-theme-id="${id}">
+        <span class="sw3" style="background:${bg}"><i style="background:${text}"></i><i style="background:${panel === bg ? text : panel}"></i><b style="background:${accent}"></b></span>${name}</button>`).join('')}</div>
+    <div class="mbtns"><button class="primary" data-r="1">Done</button></div>`);
+  c.querySelector('[data-r="1"]').onclick = () => closeModal();
+  c.querySelectorAll('[data-theme-id]').forEach(b => b.onclick = () => {
+    applyTheme(b.dataset.themeId);
+    c.querySelectorAll('.theme-opt').forEach(x => x.classList.toggle('on', x === b));
+  });
+}
+
+/* ---------------- events ---------------- */
+$('#recvBtn').innerHTML = `${I.phone}Receive from phone`;
+$('#themeBtn').innerHTML = I.palette;
+$('#themeBtn').onclick = openThemes;
+$('#searchIcon').innerHTML = I.search;
+$('#quickBtn').innerHTML = `${I.zap}Quick sort`;
+$('[data-sel="album"]').innerHTML = `${I.albumAdd}Add to album`;
+$('[data-sel="unalbum"]').innerHTML = `${I.minus}Remove from album`;
+$('[data-sel="organize"]').innerHTML = `${I.sort}Sort into folders`;
+$('[data-sel="drive"]').innerHTML = `${I.cloudUp}Upload to Drive`;
+$('[data-sel="trash"]').innerHTML = `${I.trash}Recycle Bin`;
+$('[data-sel="clear"]').innerHTML = I.x;
+$('#vFav').innerHTML = I.heart; $('#vAlbum').innerHTML = I.albumAdd; $('#vInfo').innerHTML = I.info;
+$('#vTrash').innerHTML = I.trash; $('#vClose').innerHTML = I.x;
+$('.vnav.prev').innerHTML = I.left; $('.vnav.next').innerHTML = I.right;
+
+$('#recvBtn').onclick = openReceive;
+$('#quickBtn').onclick = startQuick;
+document.body.addEventListener('click', e => {
+  const a = e.target.closest('[data-act]');
+  if (a) { e.preventDefault(); safe(() => actions[a.dataset.act]?.(a)); return; }
+  const v = e.target.closest('[data-view]');
+  if (v) { go(v.dataset.view); return; }
+  const s = e.target.closest('[data-sel]');
+  if (s) { selActions[s.dataset.sel]?.(); return; }
+  const va = e.target.closest('[data-vact]');
+  if (va) { safe(() => vActions[va.dataset.vact]?.()); return; }
+  const df = e.target.closest('[data-drive-file]');
+  if (df) { e.preventDefault(); api('open_url', { url: `https://drive.google.com/file/d/${df.dataset.driveFile}/view` }); return; }
+  const da = e.target.closest('[data-dact]');
+  if (da) { if (da.type !== 'checkbox') e.preventDefault(); safe(() => driveActions[da.dataset.dact](da)); return; }
+  const ou = e.target.closest('[data-open]');
+  if (ou) { e.preventDefault(); api('open_url', { url: ou.dataset.open }); }
+});
+$('#content').addEventListener('click', e => {
+  if (DND.suppressClick) return;
+  if (e.target.closest('[data-act]')) return;
+  const ds = e.target.closest('.daysel');
+  if (ds) { selectDay(ds.closest('.day')); return; }
+  const t = e.target.closest('.tile'); if (!t) return;
+  const i = +t.dataset.i;
+  if (e.target.closest('.chk') || S.sel.size || e.ctrlKey || e.metaKey || e.shiftKey) { toggle(i, e.shiftKey); return; }
+  openViewer(i);
+});
+$('#content').addEventListener('error', e => {
+  if (e.target.tagName === 'IMG') e.target.outerHTML = `<div class="ph">${I.images}</div>`;
+}, true);
+$('#vFav').onclick = () => safe(vActions.fav);
+$('#vTrash').onclick = () => safe(vActions.trash);
+$('#vAlbum').onclick = vActions.album;
+$('#vInfo').onclick = vActions.info;
+$('#vClose').onclick = closeViewer;
+$('.vnav.prev').onclick = () => step(-1);
+$('.vnav.next').onclick = () => step(1);
+
+let searchT;
+$('#search').addEventListener('input', e => {
+  clearTimeout(searchT);
+  searchT = setTimeout(() => {
+    S.q = e.target.value.trim();
+    if (S.view === 'duplicates') S.view = 'all', renderNav();
+    safe(() => load());
+  }, 250);
+});
+const zoom = $('#zoom');
+try { const z = localStorage.getItem('pd.zoom'); if (z) zoom.value = z; } catch (e) { /* no storage */ }
+const applyZoom = () => document.documentElement.style.setProperty('--tile', zoom.value + 'px');
+zoom.addEventListener('input', () => { applyZoom(); try { localStorage.setItem('pd.zoom', zoom.value); } catch (e) { /* ignore */ } });
+applyZoom();
+
+document.addEventListener('keydown', e => {
+  if (!$('#modal').hidden) { if (e.key === 'Escape') closeModal(null); return; }
+  if (!$('#viewer').hidden) {
+    const k = e.key.toLowerCase();
+    const map = {
+      arrowright: () => step(1), arrowleft: () => step(-1), escape: closeViewer,
+      f: () => safe(vActions.fav), x: () => safe(vActions.trash), delete: () => safe(vActions.trash),
+      i: vActions.info, a: vActions.album, ' ': () => step(1),
+    };
+    if (map[k]) { e.preventDefault(); map[k](); }
+    return;
+  }
+  if (e.target.matches('input, select, textarea')) { if (e.key === 'Escape') e.target.blur(); return; }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+    e.preventDefault(); S.items.forEach(it => S.sel.add(it.id)); updateSel();
+  } else if (e.key === 'Escape') clearSel();
+  else if (e.key === 'Delete' && S.sel.size) selActions.trash();
+  else if (e.key === '/') { e.preventDefault(); $('#search').focus(); }
+});
+
+
+/* ---------------- drag to select, drag to albums, right-click menu ---------------- */
+const DND = { sweep: null, suppressClick: false, dragIds: null, raf: 0 };
+
+// Press on a photo that isn't selected and drag: sweep-select (like the iPhone gallery).
+// Press on a selected photo and drag: carry the selection to an album, Favorites or Google Drive.
+$('#content').addEventListener('mousedown', e => {
+  if (e.button !== 0 || e.target.closest('[data-act], .daysel')) return;
+  const t = e.target.closest('.tile'); if (!t) return;
+  const i = +t.dataset.i, it = S.items[i]; if (!it) return;
+  if (S.sel.has(it.id)) return; // native drag (see dragstart)
+  if (e.shiftKey || e.ctrlKey || e.metaKey) return;
+  e.preventDefault(); // no native image drag or text selection
+  DND.sweep = { start: i, cur: i, base: new Set(S.sel), active: false, x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY };
+});
+document.addEventListener('mousemove', e => {
+  const sw = DND.sweep; if (!sw) return;
+  if (!(e.buttons & 1)) { endSweep(); return; }
+  sw.lx = e.clientX; sw.ly = e.clientY;
+  if (!sw.active) {
+    if (Math.hypot(e.clientX - sw.x, e.clientY - sw.y) < 8) return;
+    sw.active = true;
+    document.body.classList.add('sweeping');
+    sweepTo(sw.start);
+    DND.raf = requestAnimationFrame(sweepScroll);
+  }
+  const el = document.elementFromPoint(e.clientX, e.clientY)?.closest('#content .tile');
+  if (el) sweepTo(+el.dataset.i);
+});
+document.addEventListener('mouseup', endSweep);
+function sweepTo(i) {
+  const sw = DND.sweep; if (!sw || (i === sw.cur && sw.cur !== sw.start)) return;
+  sw.cur = i;
+  const [a, b] = [Math.min(sw.start, i), Math.max(sw.start, i)];
+  S.sel = new Set(sw.base);
+  for (let k = a; k <= b; k++) if (S.items[k]) S.sel.add(S.items[k].id);
+  S.anchor = sw.start;
+  updateSel();
+}
+function sweepScroll() {
+  const sw = DND.sweep; if (!sw || !sw.active) return;
+  const c = $('#content'), r = c.getBoundingClientRect(), edge = 70;
+  let dy = 0;
+  if (sw.ly < r.top + edge) dy = -Math.ceil((r.top + edge - sw.ly) / 4);
+  else if (sw.ly > r.bottom - edge) dy = Math.ceil((sw.ly - (r.bottom - edge)) / 4);
+  if (dy) {
+    c.scrollTop += dy;
+    const el = document.elementFromPoint(sw.lx, Math.min(Math.max(sw.ly, r.top + 5), r.bottom - 5))?.closest('#content .tile');
+    if (el) sweepTo(+el.dataset.i);
+  }
+  DND.raf = requestAnimationFrame(sweepScroll);
+}
+function endSweep() {
+  const sw = DND.sweep; if (!sw) return;
+  DND.sweep = null;
+  cancelAnimationFrame(DND.raf);
+  document.body.classList.remove('sweeping');
+  if (sw.active) { DND.suppressClick = true; setTimeout(() => { DND.suppressClick = false; }, 0); }
+}
+
+// Drag selected photos onto the sidebar
+$('#content').addEventListener('dragstart', e => {
+  const t = e.target.closest?.('.tile');
+  const it = t && S.items[+t.dataset.i];
+  if (!it || !S.sel.has(it.id)) { e.preventDefault(); return; }
+  DND.dragIds = [...S.sel];
+  e.dataTransfer.effectAllowed = 'copy';
+  e.dataTransfer.setData('text/plain', `${DND.dragIds.length} photos`);
+  const g = document.createElement('div');
+  g.className = 'dragghost';
+  g.innerHTML = (it.thumb ? `<img src="${thumbURL(it)}" alt="">` : `<span>${I.images}</span>`)
+    + `<b>${DND.dragIds.length}</b>`;
+  document.body.appendChild(g);
+  e.dataTransfer.setDragImage(g, 36, 36);
+  setTimeout(() => g.remove(), 0);
+  document.body.classList.add('dragging-photos');
+});
+document.addEventListener('dragend', () => {
+  DND.dragIds = null;
+  document.body.classList.remove('dragging-photos');
+  $$('.droptarget').forEach(x => x.classList.remove('droptarget'));
+});
+const dropTargetOf = el => el?.closest?.('.nav[data-view^="album:"], .nav[data-view="favorites"], .nav[data-view="drive"], #dropNewAlbum');
+$('#nav').addEventListener('dragover', e => {
+  if (!DND.dragIds) return;
+  const t = dropTargetOf(e.target); if (!t) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'copy';
+  $$('.droptarget').forEach(x => x !== t && x.classList.remove('droptarget'));
+  t.classList.add('droptarget');
+});
+$('#nav').addEventListener('dragleave', e => {
+  const t = dropTargetOf(e.target);
+  if (t && !t.contains(e.relatedTarget)) t.classList.remove('droptarget');
+});
+$('#nav').addEventListener('drop', e => {
+  const t = dropTargetOf(e.target), ids = DND.dragIds;
+  if (!t || !ids) return;
+  e.preventDefault();
+  t.classList.remove('droptarget');
+  safe(() => dropPhotos(t, ids));
+});
+async function dropPhotos(t, ids) {
+  const n = plural(ids.length, 'photo');
+  if (t.id === 'dropNewAlbum') {
+    const name = await promptBox('New album', `Album name for ${n}`, '', 'Create');
+    if (!name) return;
+    await api('albums/create', { name, ids });
+    toast(`Created “${name}” with ${n}`);
+  } else if (t.dataset.view === 'favorites') {
+    await setFav(ids, true);
+    toast(`Added ${n} to Favorites`);
+  } else if (t.dataset.view === 'drive') {
+    if (!S.status.drive.connected) { go('drive'); toast('Connect Google Drive first.'); return; }
+    await api('drive/upload', { ids });
+    toast(`Uploading ${n} to My Drive › Erabox`);
+  } else {
+    const aid = +t.dataset.view.split(':')[1];
+    await api('albums/add', { album: aid, ids });
+    toast(`Added ${n} to “${S.status.albums.find(a => a.id === aid)?.name || 'album'}”`);
+  }
+  await poll1();
+  refreshAll();
+}
+
+// Right-click menu
+function closeMenu() {
+  $('#ctxmenu')?.remove();
+  $$('.tile.ctx').forEach(t => t.classList.remove('ctx'));
+}
+$('#content').addEventListener('contextmenu', e => {
+  const t = e.target.closest('.tile'); if (!t) return;
+  e.preventDefault();
+  const i = +t.dataset.i, it = S.items[i]; if (!it) return;
+  let ids;
+  if (S.sel.has(it.id)) ids = [...S.sel];
+  else if (S.sel.size) { S.sel = new Set([it.id]); S.anchor = i; updateSel(); ids = [it.id]; }
+  else { ids = [it.id]; t.classList.add('ctx'); }
+  openMenu(e.clientX, e.clientY, ids, i);
+});
+function openMenu(x, y, ids, i) {
+  closeMenu();
+  const one = ids.length === 1, items = ids.map(id => S.items[S.index.get(id)]).filter(Boolean);
+  const allFav = items.every(it => it.fav);
+  const inAlbum = S.view.startsWith('album:');
+  const albums = S.status.albums;
+  const m = document.createElement('div');
+  m.id = 'ctxmenu';
+  m.innerHTML = `${one ? '' : `<div class="cm-head">${plural(ids.length, 'photo')} selected</div>`}
+    ${one ? `<button data-cm="open">${I.images}Open</button>` : ''}
+    <button data-cm="fav">${I.heart}${allFav ? 'Remove from favorites' : 'Add to favorites'}</button>
+    <div class="cm-item has-sub"><button>${I.albumAdd}Add to album<span class="cm-arrow">${I.right}</span></button>
+      <div class="cm-sub">${albums.map(a => `<button data-cm="album" data-aid="${a.id}">${I.album}<span>${esc(a.name)}</span><em>${a.count}</em></button>`).join('')}
+        ${albums.length ? '<div class="cm-sep"></div>' : ''}<button data-cm="newalbum">${I.plus}New album…</button></div></div>
+    ${inAlbum ? `<button data-cm="unalbum">${I.minus}Remove from this album</button>` : ''}
+    <button data-cm="drive">${I.cloudUp}Upload to Google Drive</button>
+    ${one ? `<button data-cm="reveal">${I.folder}Show in folder</button>` : ''}
+    <button data-cm="organize">${I.sort}Sort into Year/Month folders</button>
+    <div class="cm-sep"></div>
+    <button data-cm="trash" class="danger">${I.trash}Move to Recycle Bin</button>`;
+  document.body.appendChild(m);
+  DND.menuAt = Date.now();
+  const r = m.getBoundingClientRect(), W = innerWidth, H = innerHeight;
+  m.style.left = Math.min(x, W - r.width - 8) + 'px';
+  m.style.top = Math.min(y, H - r.height - 8) + 'px';
+  if (x + r.width + 240 > W) m.classList.add('flip');
+  const sub = m.querySelector('.cm-sub');
+  if (sub) sub.style.maxHeight = Math.max(160, H - 40) + 'px';
+  m.addEventListener('click', ev => {
+    const b = ev.target.closest('[data-cm]'); if (!b) return;
+    const act = b.dataset.cm, aid = +b.dataset.aid;
+    closeMenu();
+    safe(async () => {
+      if (act === 'open') return openViewer(i);
+      if (act === 'fav') { await setFav(ids, !allFav); toast(allFav ? 'Removed from favorites' : `Added ${plural(ids.length, 'photo')} to Favorites`); }
+      else if (act === 'album') { await api('albums/add', { album: aid, ids }); toast(`Added to “${albums.find(a => a.id === aid)?.name}”`); }
+      else if (act === 'newalbum') {
+        const name = await promptBox('New album', 'Album name', '', 'Create'); if (!name) return;
+        await api('albums/create', { name, ids }); toast(`Created “${name}”`);
+      }
+      else if (act === 'unalbum') { await api('albums/remove', { album: +S.view.split(':')[1], ids }); toast('Removed from the album'); clearSel(); }
+      else if (act === 'drive') {
+        if (!S.status.drive.connected) { go('drive'); toast('Connect Google Drive first.'); return; }
+        await api('drive/upload', { ids }); toast(`Uploading ${plural(ids.length, 'photo')} to My Drive › Erabox`);
+      }
+      else if (act === 'reveal') { await api('reveal', { id: ids[0] }); return; }
+      else if (act === 'organize') { await organizeIds(ids); return; }
+      else if (act === 'trash') { if (!await trashIds(ids)) return; clearSel(); }
+      await poll1();
+      refreshAll();
+    });
+  });
+}
+document.addEventListener('mousedown', e => { if (!e.target.closest('#ctxmenu')) closeMenu(); });
+$('#content').addEventListener('scroll', () => { if (Date.now() - (DND.menuAt || 0) > 250) closeMenu(); }, { passive: true });
+addEventListener('blur', closeMenu);
+addEventListener('resize', closeMenu);
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#ctxmenu')) { e.stopImmediatePropagation(); closeMenu(); } }, true);
+
+poll();
+
+/* ---------------- pages: Google Drive & Storage ---------------- */
+function renderPage() {
+  $('#viewTitle').textContent = viewTitle();
+  $('#viewCount').textContent = '';
+  renderViewActions();
+  updateSel();
+  const el = $('#content');
+  const sc = el.scrollTop;
+  el.innerHTML = `<div class="page">${S.view === 'drive' ? drivePage() : storagePage()}</div>`;
+  el.scrollTop = sc;
+}
+const meter = (parts, cls = '') => `<div class="meter ${cls}">${parts.map(p => `<i class="${p.c || ''}" style="width:${Math.max(0, Math.min(100, p.pct)).toFixed(2)}%" title="${esc(p.t || '')}"></i>`).join('')}</div>`;
+
+function driveRel(t) {
+  const d = new Date(t * 1000);
+  return `${d.getFullYear()} › ${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+}
+function whereCard(d) {
+  const now = new Date(), y = now.getFullYear(), ym = `${y}-${pad(now.getMonth() + 1)}`;
+  const crumb = (label, url, cls = '') => url
+    ? `<button class="crumb ${cls}" data-open="${esc(url)}" title="Open in Google Drive">${label}</button>`
+    : `<span class="crumb ${cls}">${label}</span>`;
+  const tree = d.tree || [];
+  const treeHtml = tree.length ? `<div class="dtree">${tree.map(yr => `
+      <div class="dyear">${crumb(`${I.folder}<b>${esc(yr.year)}</b><em>${yr.count.toLocaleString()}</em>`, yr.url, 'yr')}
+        <div class="dmonths">${yr.months.map(m => crumb(`${I.folder}${esc(m.name)}<em>${m.count.toLocaleString()}</em>`, m.url)).join('')}</div></div>`).join('')}</div>`
+    : `<p class="muted small">Nothing uploaded yet. Your folders appear here after the first backup.</p>`;
+  return `<div class="card where"><div class="where-top"><div>
+      <h3>${I.folder}Where your photos are in Google Drive</h3>
+      <div class="dbread">${crumb('My Drive', 'https://drive.google.com/drive/my-drive', 'root')}<span class="sep">›</span>${crumb(`${I.cloud}Erabox`, d.folder_url, 'main')}<span class="sep">›</span><span class="crumb ghost">Year</span><span class="sep">›</span><span class="crumb ghost">Year-Month</span></div>
+      <p class="muted small">Each photo goes into the folder for the date it was <b>taken</b>. A photo from today lands in <code>Erabox › ${y} › ${ym}</code>.</p>
+    </div><button class="primary" data-open="${esc(d.folder_url)}">${I.ext}Open in Google Drive</button></div>
+    ${treeHtml}</div>`;
+}
+function drivePage() {
+  const d = S.status.drive, c = S.status.counts.cloud, total = S.status.counts.all;
+  const errBox = d.error ? `<div class="note bad">${I.warn}<span>${esc(d.error)}</span></div>` : '';
+  if (!d.configured) {
+    return `<div class="hero">${I.cloud}<div><h2>Back up your photos to Google Drive</h2>
+      <p>Erabox uploads into a <b>Erabox</b> folder in your Drive, sorted by year and month. It can only see the files it uploads, never the rest of your Drive.</p></div></div>
+      ${errBox}
+      <div class="card"><h3>One-time setup (about 5 minutes)</h3>
+      <p class="muted">Google requires every app that uploads to Drive to have its own sign-in key. You create it once in your Google account, and it stays private to you.</p>
+      <ol class="steps">
+        <li>Open <a href="#" data-open="https://console.cloud.google.com/projectcreate">Google Cloud Console</a> and create a project, e.g. <b>Erabox</b>.</li>
+        <li>Turn on the <a href="#" data-open="https://console.cloud.google.com/apis/library/drive.googleapis.com">Google Drive API</a> for that project.</li>
+        <li>Under <a href="#" data-open="https://console.cloud.google.com/auth/overview">Google Auth Platform</a>, click <b>Get started</b>, fill in the app name and your email, and choose <b>External</b>.</li>
+        <li>Open <a href="#" data-open="https://console.cloud.google.com/auth/audience">Audience</a>, scroll to <b>Test users</b> → <b>+ Add users</b> → enter <b>your Gmail address</b> → <b>Save</b>. <span class="muted">Skipping this gives “Error 403: access_denied”.</span></li>
+        <li>Go to <a href="#" data-open="https://console.cloud.google.com/auth/clients">Clients</a> → <b>Create client</b> → type <b>Desktop app</b> → <b>Create</b> → <b>Download JSON</b>.</li>
+        <li>Load that file here:</li>
+      </ol>
+      <div class="row"><button class="primary" data-dact="pickClient">${I.folder}Choose the JSON file…</button><button class="ghost" data-dact="pasteClient">Paste it instead</button></div>
+      <p class="muted small" style="margin-top:14px">While your Google app is in <b>Testing</b>, Google signs Erabox out every 7 days. Just click <b>Connect</b> again when that happens. Queued uploads wait and continue. To avoid it, publish the app under Audience (Google asks for a homepage and privacy policy link first).</p></div>`;
+  }
+  if (!d.connected) {
+    return `<div class="hero">${I.cloud}<div><h2>Connect your Google account</h2>
+      <p>Your browser will open so you can sign in to Google and allow Erabox to add files to your Drive.</p></div></div>
+      ${errBox}
+      <div class="card">${d.connecting
+        ? `<div class="note"><span class="pulse"></span><span>Finish signing in in your browser, then come back here.</span></div>
+           <div class="row" style="margin-top:12px"><button data-dact="connect">Open the sign-in page again</button></div>`
+        : `<div class="row"><button class="primary" data-dact="connect">${I.cloud}Connect Google Drive</button>
+           <button class="ghost" data-dact="pickClient">Change sign-in key</button></div>`}
+      <p class="muted small">Got <b>“Error 403: access_denied”</b> or “app is being tested”? Add your Gmail under <a href="#" data-open="https://console.cloud.google.com/auth/audience">Audience → Test users</a>, then connect again.</p>
+      <p class="muted small">Sign-in key loaded: <code>${esc(d.client_id)}</code>. Google may warn that the app isn't verified. That's expected, because the key is your own: click <b>Advanced → Go to Erabox</b>.</p></div>`;
+  }
+  const q = d.quota, acct = d.account || {};
+  const pct = total ? c.done / total * 100 : 0;
+  const cur = d.current;
+  const curHtml = cur ? `<div class="upnow"><div class="kv"><span>${I.cloudUp}Uploading <b>${esc(cur.name)}</b></span><span>${fmtSize(cur.sent)} / ${fmtSize(cur.total)}</span></div>${meter([{ pct: cur.total ? cur.sent / cur.total * 100 : 0 }], 'sm')}</div>` : '';
+  const stateLine = d.paused ? `<span class="pill warn">${I.pause}Paused</span>`
+    : c.queued ? `<span class="pill up">${I.cloudUp}Uploading · ${plural(c.queued, 'item')} left (${fmtSize(c.queued_bytes)})</span>`
+      : `<span class="pill ok">${I.cloudOk}Up to date</span>`;
+  const left = total - c.done - c.queued;
+  return whereCard(d) + `<div class="cards two">
+    <div class="card"><div class="acct"><div class="avatar">${esc((acct.name || acct.email || '?').slice(0, 1).toUpperCase())}</div>
+      <div><b>${esc(acct.name || 'Google account')}</b><div class="muted">${esc(acct.email || '')}</div></div>
+      <button class="ghost" data-dact="disconnect" style="margin-left:auto">Disconnect</button></div>
+      ${q && q.limit ? `<div class="kv"><span>Google storage</span><span>${fmtSize(q.usage)} of ${fmtSize(q.limit)} used</span></div>${meter([{ pct: q.usage / q.limit * 100, c: q.usage / q.limit > 0.9 ? 'low' : 'lib' }])}
+        <div class="muted small">${fmtSize(q.limit - q.usage)} free in your Google account (shared with Gmail and Photos)</div>` : q ? `<div class="kv"><span>Google storage</span><span>${fmtSize(q.usage)} used</span></div>` : ''}
+    </div>
+    <div class="card"><div class="kv big"><span>Backed up</span><span><b>${c.done.toLocaleString()}</b> of ${total.toLocaleString()}</span></div>
+      ${meter([{ pct, c: 'ok' }])}
+      <div class="kv" style="margin-top:12px"><span>${stateLine}</span>${c.error ? `<span class="pill err">${I.warn}${c.error} failed</span>` : ''}</div>
+      ${curHtml}
+      <div class="row wrap" style="margin-top:14px">
+        ${left > 0 ? `<button class="primary" data-dact="backupAll">${I.cloudUp}Back up everything (${left.toLocaleString()} left)</button>` : ''}
+        ${d.paused ? `<button data-dact="resume">${I.play}Resume</button>` : c.queued ? `<button data-dact="pause">${I.pause}Pause</button>` : ''}
+        ${c.queued ? `<button class="ghost" data-dact="cancel">Clear queue</button>` : ''}
+        ${c.error ? `<button data-dact="retry">${I.refresh}Retry failed</button>` : ''}
+        ${left + c.queued + c.error > 0 ? `<button class="ghost" data-view="notbacked">Show what's not backed up</button>` : ''}
+      </div></div></div>
+    ${errBox}
+    <div class="card"><label class="toggle"><input type="checkbox" data-dact="auto" ${d.auto ? 'checked' : ''}><span class="sw"></span>
+      <span><b>Automatically upload photos received from my phone</b><br><span class="muted">New photos are backed up as soon as they arrive.</span></span></label>
+      <p class="muted small" style="margin-top:14px">Moving a photo to the Recycle Bin on this PC doesn't delete it from Drive. To upload specific photos, select them anywhere and click <b>Upload to Drive</b>.</p></div>`;
+}
+const driveActions = {
+  async pickClient() {
+    const r = await api('drive/client', { pick: true });
+    if (!r.native) return driveActions.pasteClient();
+    if (r.cancelled) return;
+    toast('Sign-in key loaded'); await poll1(); renderPage();
+  },
+  pasteClient() {
+    const c = openModal(`<h2>Paste the client JSON</h2><p>Open the downloaded <code>client_secret_….json</code> file in Notepad, copy everything, and paste it here.</p>
+      <textarea id="cj" rows="8" placeholder='{"installed":{"client_id":"…"}}'></textarea>
+      <div class="mbtns"><button data-r="0">Cancel</button><button class="primary" data-r="1">Save</button></div>`);
+    c.querySelector('[data-r="0"]').onclick = () => closeModal();
+    c.querySelector('[data-r="1"]').onclick = () => safe(async () => {
+      await api('drive/client', { json: c.querySelector('#cj').value });
+      closeModal(); toast('Sign-in key saved'); await poll1(); renderPage();
+    });
+    c.querySelector('#cj').focus();
+  },
+  async connect() { await api('drive/connect', {}); toast('Your browser opened. Sign in to Google there.'); await poll1(); renderPage(); },
+  async disconnect() {
+    if (!await confirmBox('Disconnect Google Drive?', 'Erabox will stop backing up and forget the sign-in. Files already in your Drive stay there.', 'Disconnect')) return;
+    await api('drive/disconnect', {}); await poll1(); renderPage();
+  },
+  async backupAll() { await api('drive/backup_all', {}); toast('Backing up your whole library. You can keep using Erabox.'); await poll1(); renderPage(); },
+  async pause() { await api('drive/pause', { value: true }); await poll1(); renderPage(); },
+  async resume() { await api('drive/pause', { value: false }); await poll1(); renderPage(); },
+  async cancel() { await api('drive/cancel', {}); toast('Queue cleared'); await poll1(); renderPage(); },
+  async retry() { await api('drive/retry', {}); await poll1(); renderPage(); },
+  async auto(el) { await api('drive/auto', { value: el.checked }); await poll1(); },
+};
+
+function storagePage() {
+  const st = S.stats; if (!st) return '';
+  const statCard = (icon, label, big, sub, view, cls = '') => `<${view ? `button data-view="${view}"` : 'div'} class="stat ${cls}">
+    <span class="sl">${I[icon]}${esc(label)}</span><b>${big}</b><span class="ss">${sub}</span></${view ? 'button' : 'div'}>`;
+  const d = st.duplicates;
+  let h = `<div class="stats">
+    ${statCard('images', 'Library', fmtSize(st.bytes), plural(st.items, 'item'), 'all')}
+    ${statCard('images', 'Photos', st.photos.count.toLocaleString(), fmtSize(st.photos.bytes), null)}
+    ${statCard('video', 'Videos', st.videos.count.toLocaleString(), fmtSize(st.videos.bytes), 'videos')}
+    ${statCard('phone', 'Screenshots', st.screenshots.count.toLocaleString(), fmtSize(st.screenshots.bytes), 'screenshots')}
+    ${statCard('heart', 'Favorites', st.favorites.count.toLocaleString(), fmtSize(st.favorites.bytes), 'favorites')}
+    ${statCard('album', 'Albums', st.albums.toLocaleString(), st.albums ? 'listed in the sidebar' : 'none yet', null)}
+    ${statCard('copy', 'Duplicate copies', d.extra.toLocaleString(), d.extra ? `${fmtSize(d.bytes)} you could free` : 'none found', 'duplicates', d.extra ? 'hl' : '')}
+    ${statCard('cloudOk', 'In Google Drive', st.backed.count.toLocaleString(), S.status.drive.connected ? fmtSize(st.backed.bytes) : 'not connected', 'drive')}
+  </div>`;
+  h += '<div class="cards two">';
+  h += `<div class="card"><h3>Disk space</h3>` + st.disks.map(k => {
+    const other = Math.max(0, k.used - k.library), low = k.free / k.total < 0.1;
+    return `<div class="disk"><div class="kv"><span><b>${esc(k.label)}</b> <span class="muted">${esc(k.folders.join(', '))}</span></span><span class="${low ? 'lowt' : ''}"><b>${fmtSize(k.free)}</b> free of ${fmtSize(k.total)}</span></div>
+      ${meter([{ pct: k.library / k.total * 100, c: 'lib', t: `Erabox library: ${fmtSize(k.library)}` }, { pct: other / k.total * 100, c: 'other', t: `Other files: ${fmtSize(other)}` }])}
+      <div class="legend"><span><i class="lib"></i>Erabox library ${fmtSize(k.library)}</span><span><i class="other"></i>Other files ${fmtSize(other)}</span><span><i></i>Free ${fmtSize(k.free)}</span></div>
+      ${low ? `<div class="note bad">${I.warn}<span>This drive is almost full. Check Duplicates and Largest files, or back up to Google Drive.</span></div>` : ''}</div>`;
+  }).join('') + `<div class="muted small">Thumbnail cache: ${fmtSize(st.cache_bytes)} (in Erabox's app data)</div></div>`;
+  const q = st.drive_quota;
+  h += `<div class="card"><h3>Google Drive</h3>${q && q.limit
+    ? `<div class="kv"><span>${fmtSize(q.usage)} used</span><span><b>${fmtSize(q.limit - q.usage)}</b> free of ${fmtSize(q.limit)}</span></div>${meter([{ pct: q.usage / q.limit * 100, c: 'lib' }])}
+       <div class="kv" style="margin-top:14px"><span>Backed up from this PC</span><span>${plural(st.backed.count, 'item')} · ${fmtSize(st.backed.bytes)}</span></div>
+       ${st.queued.count ? `<div class="kv"><span>Waiting to upload</span><span>${plural(st.queued.count, 'item')} · ${fmtSize(st.queued.bytes)}</span></div>` : ''}`
+    : `<p class="muted">Not connected. Back up your library, then you can free space on this PC safely.</p><button data-view="drive">${I.cloud}Set up Google Drive</button>`}</div>`;
+  h += '</div>';
+  const maxB = Math.max(1, ...st.years.map(y => y.bytes));
+  h += `<div class="card"><h3>By year <span class="muted small">click a year to see its photos</span></h3><div class="bars">${st.years.map(y => `
+    <button class="bar" data-year="${esc(y.year)}" title="${esc(y.year)}: ${plural(y.count, 'item')}, ${fmtSize(y.bytes)}">
+      <span class="by">${esc(y.year)}</span><span class="bt"><i style="width:${(y.bytes / maxB * 100).toFixed(2)}%"></i></span>
+      <span class="bv">${fmtSize(y.bytes)} <span class="muted">· ${plural(y.count, 'item')}</span></span></button>`).join('')}</div></div>
+    <div class="row"><button data-view="largest">${I.big}See largest files</button><button data-view="duplicates">${I.copy}Review duplicates</button></div>`;
+  return h;
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-year]');
+  if (!b) return;
+  S.view = 'all'; S.q = b.dataset.year; $('#search').value = S.q; S.sel.clear(); renderNav(); safe(() => load());
+});

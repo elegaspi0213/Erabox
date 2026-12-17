@@ -1,0 +1,687 @@
+"""
+Erabox library engine: indexes photo folders into SQLite, makes cached
+thumbnails, reads EXIF dates, finds duplicates, manages albums, and can sort
+files into Year/Month folders. Deletes always go to the Recycle Bin.
+"""
+
+import calendar
+import io
+import os
+import re
+import shutil
+import sqlite3
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from PIL import Image, ImageOps
+
+try:
+    import pillow_heif
+
+    pillow_heif.register_heif_opener()
+except ImportError:  # HEIC files will still be listed, just without thumbnails
+    pillow_heif = None
+
+IMAGE_EXT = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".heic", ".heif"}
+VIDEO_EXT = {".mov", ".mp4", ".m4v", ".3gp", ".avi", ".mkv", ".webm"}
+BROWSER_IMAGE = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"}
+THUMB_SHORT = 360     # thumbnail short side (px)
+THUMB_LONG_MAX = 1080
+PREVIEW_MAX = 2560    # viewer size for formats the window can't show (HEIC, TIFF)
+SIMILAR_BITS = 6      # dhash distance counted as "near-duplicate"
+RECENT_DAYS = 30
+MASK64 = (1 << 64) - 1
+
+_NAME_DATE = re.compile(
+    r"(?<!\d)(20\d{2}|19\d{2})[-_.]?(\d{2})[-_.]?(\d{2})(?:[-_ T.]?(\d{2})[-_.:]?(\d{2})[-_.:]?(\d{2}))?(?!\d)"
+)
+_COPY_NAME = re.compile(r" \(\d+\)\.\w+$|[-_ ]copy\b|_small\b", re.I)
+_SHOT_NAME = re.compile(r"screen ?shot|screenshot|screen_recording|scrnli", re.I)
+
+
+def _popcount(x: int) -> int:
+    return bin(x).count("1")
+
+
+def _to_signed(v: int) -> int:
+    return v - (1 << 64) if v >= (1 << 63) else v
+
+
+def parse_exif_date(v):
+    if not v:
+        return None
+    if isinstance(v, bytes):
+        v = v.decode("ascii", "ignore")
+    v = str(v).strip("\x00 ").strip()
+    for fmt in ("%Y:%m:%d %H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y:%m:%d %H:%M", "%Y:%m:%d"):
+        try:
+            t = time.mktime(time.strptime(v[: len(time.strftime(fmt, time.localtime(0)))], fmt))
+            if t > 0:
+                return t
+        except (ValueError, OverflowError):
+            continue
+    return None
+
+
+def date_from_name(name: str):
+    m = _NAME_DATE.search(name)
+    if not m:
+        return None
+    y, mo, d, hh, mm, ss = m.groups()
+    try:
+        y, mo, d = int(y), int(mo), int(d)
+        if not (1 <= mo <= 12 and 1 <= d <= 31):
+            return None
+        hh, mm, ss = int(hh or 12), int(mm or 0), int(ss or 0)
+        if hh > 23 or mm > 59 or ss > 59:
+            hh, mm, ss = 12, 0, 0
+        return time.mktime((y, mo, d, hh, mm, ss, 0, 0, -1))
+    except (ValueError, OverflowError):
+        return None
+
+
+def _mount_point(path):
+    p = os.path.abspath(path)
+    while not os.path.ismount(p):
+        parent = os.path.dirname(p)
+        if parent == p:
+            break
+        p = parent
+    return p
+
+
+def unique_path(folder: Path, name: str) -> Path:
+    p = Path(folder) / name
+    stem, suffix = p.stem, p.suffix
+    i = 1
+    while p.exists():
+        p = Path(folder) / f"{stem} ({i}){suffix}"
+        i += 1
+    return p
+
+
+class Library:
+    def __init__(self, data_dir):
+        self.dir = Path(data_dir)
+        self.thumbs = self.dir / "thumbs"
+        self.previews = self.dir / "previews"
+        for d in (self.dir, self.thumbs, self.previews):
+            d.mkdir(parents=True, exist_ok=True)
+        self.lock = threading.RLock()
+        self.db = sqlite3.connect(str(self.dir / "library.db"), check_same_thread=False,
+                                  isolation_level=None)
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.execute("PRAGMA foreign_keys=ON")
+        self._schema()
+        workers = max(2, min(6, (os.cpu_count() or 4) - 1))
+        self.pool = ThreadPoolExecutor(max_workers=workers)
+        self.version = 1
+        self.progress = {"done": 0, "total": 0}
+        self._scan_lock = threading.Lock()
+        self._rescan = False
+        self.on_new = None  # callback(photo_id, source) for newly indexed files
+        self._cache_size = (0, 0)
+
+    # ------------------------------------------------------------------ db
+    def _schema(self):
+        self.db.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS folders(
+                id INTEGER PRIMARY KEY, path TEXT UNIQUE NOT NULL);
+            CREATE TABLE IF NOT EXISTS photos(
+                id INTEGER PRIMARY KEY,
+                path TEXT UNIQUE NOT NULL,
+                folder_id INTEGER REFERENCES folders(id) ON DELETE CASCADE,
+                name TEXT, ext TEXT, kind TEXT, size INTEGER, mtime REAL,
+                taken REAL, width INTEGER, height INTEGER, make TEXT, model TEXT,
+                shot INTEGER DEFAULT 0, dhash INTEGER, fav INTEGER DEFAULT 0,
+                thumb INTEGER DEFAULT 0, added REAL, source TEXT);
+            CREATE INDEX IF NOT EXISTS ix_photos_taken ON photos(taken);
+            CREATE INDEX IF NOT EXISTS ix_photos_folder ON photos(folder_id);
+            CREATE TABLE IF NOT EXISTS albums(
+                id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, created REAL);
+            CREATE TABLE IF NOT EXISTS album_photos(
+                album_id INTEGER REFERENCES albums(id) ON DELETE CASCADE,
+                photo_id INTEGER REFERENCES photos(id) ON DELETE CASCADE,
+                added REAL, PRIMARY KEY(album_id, photo_id));
+            CREATE TABLE IF NOT EXISTS cloud_folders(path TEXT PRIMARY KEY, drive_id TEXT);
+            """
+        )
+        cols = {r[1] for r in self.db.execute("PRAGMA table_info(photos)")}
+        for col in ("cloud_id", "cloud_state", "cloud_error"):  # Google Drive backup
+            if col not in cols:
+                self.db.execute(f"ALTER TABLE photos ADD COLUMN {col} TEXT")
+
+    def q(self, sql, args=()):
+        with self.lock:
+            return self.db.execute(sql, args).fetchall()
+
+    def one(self, sql, args=()):
+        with self.lock:
+            return self.db.execute(sql, args).fetchone()
+
+    def x(self, sql, args=()):
+        with self.lock:
+            return self.db.execute(sql, args)
+
+    def bump(self):
+        self.version += 1
+
+    # ------------------------------------------------------------- folders
+    def add_folder(self, path) -> dict:
+        p = os.path.normpath(os.path.abspath(str(path)))
+        if not os.path.isdir(p):
+            raise ValueError(f"Folder not found: {p}")
+        self.x("INSERT OR IGNORE INTO folders(path) VALUES(?)", (p,))
+        self.bump()
+        self.scan_async()
+        return {"path": p}
+
+    def remove_folder(self, fid: int):
+        ids = [r[0] for r in self.q("SELECT id FROM photos WHERE folder_id=?", (fid,))]
+        self.x("DELETE FROM folders WHERE id=?", (fid,))
+        self._drop_cache(ids)
+        self.bump()
+
+    def folders(self):
+        rows = self.q(
+            "SELECT f.id, f.path, COUNT(p.id) AS n FROM folders f "
+            "LEFT JOIN photos p ON p.folder_id=f.id GROUP BY f.id ORDER BY f.path")
+        return [{"id": r["id"], "path": r["path"], "name": os.path.basename(r["path"]) or r["path"],
+                 "count": r["n"], "online": os.path.isdir(r["path"])} for r in rows]
+
+    def folder_for(self, path):
+        np = os.path.normcase(os.path.abspath(path))
+        best = None
+        for r in self.q("SELECT id, path FROM folders"):
+            root = os.path.normcase(r["path"]).rstrip("\\/") + os.sep
+            if np.startswith(root) and (best is None or len(r["path"]) > len(best[1])):
+                best = (r["id"], r["path"])
+        return best[0] if best else None
+
+    # ---------------------------------------------------------------- scan
+    def scan_async(self):
+        threading.Thread(target=self.scan, daemon=True).start()
+
+    def scan(self):
+        if not self._scan_lock.acquire(blocking=False):
+            self._rescan = True
+            return
+        try:
+            while True:
+                self._rescan = False
+                self._scan_once()
+                if not self._rescan:
+                    break
+        finally:
+            self._scan_lock.release()
+
+    def _scan_once(self):
+        known = {r["path"]: (r["id"], r["size"], r["mtime"])
+                 for r in self.q("SELECT id, path, size, mtime FROM photos")}
+        seen, todo = set(), []
+        for f in self.q("SELECT id, path FROM folders"):
+            root = f["path"]
+            if not os.path.isdir(root):
+                continue
+            for dirpath, dirnames, filenames in os.walk(root):
+                dirnames[:] = [d for d in dirnames if not d.startswith((".", "$"))]
+                for fn in filenames:
+                    if fn.startswith("."):
+                        continue
+                    ext = os.path.splitext(fn)[1].lower()
+                    if ext not in IMAGE_EXT and ext not in VIDEO_EXT:
+                        continue
+                    p = os.path.join(dirpath, fn)
+                    try:
+                        st = os.stat(p)
+                    except OSError:
+                        continue
+                    seen.add(p)
+                    k = known.get(p)
+                    if k and k[1] == st.st_size and abs((k[2] or 0) - st.st_mtime) < 1:
+                        continue
+                    todo.append((p, st))
+        gone = [v[0] for p, v in known.items() if p not in seen and not os.path.exists(p)]
+        if gone:
+            self._delete_rows(gone)
+        self.progress = {"done": 0, "total": len(todo)}
+        futures = [self.pool.submit(self._index_file, p, st, "scan") for p, st in todo]
+        for fu in futures:
+            try:
+                fu.result()
+            except Exception:
+                pass
+        self.progress = {"done": 0, "total": 0}
+        self.bump()
+
+    def add_file(self, path, source="phone"):
+        """Index a single new file (e.g. just received from a phone)."""
+        try:
+            st = os.stat(path)
+        except OSError:
+            return
+        self.pool.submit(self._index_file, path, st, source)
+
+    def _index_file(self, path, st, source):
+        try:
+            meta = self._read(path, st)
+            fid = self.folder_for(path)
+            if fid is None:
+                return
+            new = False
+            with self.lock:
+                row = self.db.execute("SELECT id FROM photos WHERE path=?", (path,)).fetchone()
+                cols = ("name", "ext", "kind", "size", "mtime", "taken", "width", "height",
+                        "make", "model", "shot", "dhash", "thumb")
+                vals = [meta[c] for c in cols]
+                if row:
+                    pid = row[0]
+                    self.db.execute(
+                        "UPDATE photos SET folder_id=?, " + ", ".join(f"{c}=?" for c in cols)
+                        + " WHERE id=?", [fid, *vals, pid])
+                else:
+                    cur = self.db.execute(
+                        "INSERT INTO photos(path, folder_id, added, source, " + ", ".join(cols)
+                        + ") VALUES(?,?,?,?," + ",".join("?" * len(cols)) + ")",
+                        [path, fid, time.time(), source, *vals])
+                    pid = cur.lastrowid
+                    new = True
+            (self.previews / f"{pid}.jpg").unlink(missing_ok=True)
+            if meta["thumb_bytes"]:
+                (self.thumbs / f"{pid}.jpg").write_bytes(meta["thumb_bytes"])
+            self.bump()
+            if new and self.on_new:
+                try:
+                    self.on_new(pid, source)
+                except Exception:
+                    pass
+        finally:
+            if self.progress["total"]:
+                self.progress["done"] += 1
+
+    def _read(self, path, st):
+        name = os.path.basename(path)
+        ext = os.path.splitext(name)[1].lower()
+        m = dict(name=name, ext=ext, size=st.st_size, mtime=st.st_mtime,
+                 kind="video" if ext in VIDEO_EXT else "image", taken=None, width=None,
+                 height=None, make=None, model=None, shot=0, dhash=None, thumb=0, thumb_bytes=None)
+        if m["kind"] == "image":
+            try:
+                with Image.open(path) as im:
+                    w, h = im.size
+                    exif = im.getexif()
+                    if exif.get(274, 1) in (5, 6, 7, 8):
+                        w, h = h, w
+                    m["width"], m["height"] = w, h
+                    m["make"] = (str(exif.get(271) or "").strip("\x00 ") or None)
+                    m["model"] = (str(exif.get(272) or "").strip("\x00 ") or None)
+                    sub = exif.get_ifd(0x8769) if exif else {}
+                    m["taken"] = parse_exif_date(sub.get(36867) or sub.get(36868) or exif.get(306))
+                    uc = sub.get(37510)
+                    if uc is not None:
+                        ucb = uc if isinstance(uc, bytes) else str(uc).encode("utf-8", "ignore")
+                        if b"Screenshot" in ucb:
+                            m["shot"] = 1
+                    if ext in (".jpg", ".jpeg"):
+                        im.draft("RGB", (THUMB_SHORT * 2, THUMB_SHORT * 2))  # fast JPEG decode
+                    im2 = ImageOps.exif_transpose(im)
+                    if im2.mode in ("RGBA", "LA", "P"):
+                        im2 = im2.convert("RGBA")
+                        bg = Image.new("RGB", im2.size, (255, 255, 255))
+                        bg.paste(im2, mask=im2.split()[-1])
+                        im2 = bg
+                    else:
+                        im2 = im2.convert("RGB")
+                    s = min(1.0, THUMB_SHORT / max(1, min(im2.size)), THUMB_LONG_MAX / max(im2.size))
+                    tw, th = max(1, round(im2.width * s)), max(1, round(im2.height * s))
+                    t = im2.resize((tw, th), Image.LANCZOS, reducing_gap=3.0)
+                    buf = io.BytesIO()
+                    t.save(buf, "JPEG", quality=82)
+                    m["thumb_bytes"] = buf.getvalue()
+                    m["thumb"] = 1
+                    g = t.convert("L").resize((9, 8), Image.LANCZOS)
+                    px = list(g.getdata())
+                    v = 0
+                    for row in range(8):
+                        for col in range(8):
+                            v = (v << 1) | (px[row * 9 + col] > px[row * 9 + col + 1])
+                    m["dhash"] = _to_signed(v)
+            except Exception:
+                pass
+            if not m["shot"] and (_SHOT_NAME.search(name) or (ext == ".png" and not m["make"]
+                                                            and date_from_name(name) is None
+                                                            and m["width"] and m["height"]
+                                                            and max(m["width"], m["height"]) / max(1, min(m["width"], m["height"])) > 1.7)):
+                m["shot"] = 1
+        if not m["taken"]:
+            m["taken"] = date_from_name(name) or st.st_mtime
+        return m
+
+    # ------------------------------------------------------------- queries
+    def list(self, view="all", q=""):
+        where, args, order = [], [], "taken DESC, id DESC"
+        if view == "favorites":
+            where.append("fav=1")
+        elif view == "videos":
+            where.append("kind='video'")
+        elif view == "screenshots":
+            where.append("shot=1")
+        elif view == "recent":
+            where.append("added > ?")
+            args.append(time.time() - RECENT_DAYS * 86400)
+            order = "added DESC, id DESC"
+        elif view == "largest":
+            order = "size DESC, id DESC"
+        elif view == "notbacked":
+            where.append("(cloud_state IS NULL OR cloud_state != 'done')")
+        elif view.startswith("album:"):
+            where.append("id IN (SELECT photo_id FROM album_photos WHERE album_id=?)")
+            args.append(int(view.split(":", 1)[1]))
+        elif view.startswith("folder:"):
+            where.append("folder_id=?")
+            args.append(int(view.split(":", 1)[1]))
+        for tok in (q or "").split():  # every word must match something
+            like = f"%{tok}%"
+            conds = ["name LIKE ?", "strftime('%Y-%m-%d', taken, 'unixepoch', 'localtime') LIKE ?",
+                     "make LIKE ?", "model LIKE ?",
+                     "id IN (SELECT ap.photo_id FROM album_photos ap JOIN albums a ON a.id=ap.album_id WHERE a.name LIKE ?)"]
+            a = [like] * 5
+            t = tok.lower()
+            month = next((i for i in range(1, 13) if len(t) >= 3 and calendar.month_name[i].lower().startswith(t)), None)
+            if month:
+                conds.append("strftime('%m', taken, 'unixepoch', 'localtime') = ?")
+                a.append(f"{month:02d}")
+            where.append("(" + " OR ".join(conds) + ")")
+            args += a
+        sql = ("SELECT id, taken, width, height, kind, fav, name, size, added, thumb, cloud_state FROM photos"
+               + (" WHERE " + " AND ".join(where) if where else "") + f" ORDER BY {order}")
+        return [[r["id"], r["taken"], r["width"], r["height"], r["kind"], r["fav"], r["name"],
+                 r["size"], r["added"], r["thumb"], r["cloud_state"]] for r in self.q(sql, args)]
+
+    def counts(self):
+        r = self.one(
+            "SELECT COUNT(*) AS n, COALESCE(SUM(fav),0) AS fav, "
+            "COALESCE(SUM(kind='video'),0) AS videos, COALESCE(SUM(shot),0) AS shots, "
+            "COALESCE(SUM(added > ?),0) AS recent, COALESCE(SUM(size),0) AS bytes, "
+            "COALESCE(SUM(cloud_state='done'),0) AS cdone, COALESCE(SUM(cloud_state='queued'),0) AS cqueued, "
+            "COALESCE(SUM(cloud_state='error'),0) AS cerror, "
+            "COALESCE(SUM(CASE WHEN cloud_state='queued' THEN size END),0) AS cqbytes FROM photos",
+            (time.time() - RECENT_DAYS * 86400,))
+        return {"all": r["n"], "favorites": r["fav"], "videos": r["videos"],
+                "screenshots": r["shots"], "recent": r["recent"], "bytes": r["bytes"],
+                "cloud": {"done": r["cdone"], "queued": r["cqueued"], "error": r["cerror"],
+                          "queued_bytes": r["cqbytes"]}}
+
+    def stats(self):
+        r = self.one(
+            "SELECT COUNT(*) AS n, COALESCE(SUM(size),0) AS b, "
+            "COALESCE(SUM(kind='image'),0) AS pn, COALESCE(SUM(CASE WHEN kind='image' THEN size END),0) AS pb, "
+            "COALESCE(SUM(kind='video'),0) AS vn, COALESCE(SUM(CASE WHEN kind='video' THEN size END),0) AS vb, "
+            "COALESCE(SUM(shot),0) AS sn, COALESCE(SUM(CASE WHEN shot=1 THEN size END),0) AS sb, "
+            "COALESCE(SUM(fav),0) AS fn, COALESCE(SUM(CASE WHEN fav=1 THEN size END),0) AS fb, "
+            "COALESCE(SUM(cloud_state='done'),0) AS cn, COALESCE(SUM(CASE WHEN cloud_state='done' THEN size END),0) AS cb, "
+            "COALESCE(SUM(cloud_state='queued'),0) AS qn, COALESCE(SUM(CASE WHEN cloud_state='queued' THEN size END),0) AS qb, "
+            "COALESCE(SUM(cloud_state='error'),0) AS en FROM photos")
+        years = [{"year": y["y"], "count": y["n"], "bytes": y["b"] or 0} for y in self.q(
+            "SELECT strftime('%Y', taken, 'unixepoch', 'localtime') AS y, COUNT(*) AS n, SUM(size) AS b "
+            "FROM photos GROUP BY y ORDER BY y DESC")]
+        albums = self.one("SELECT COUNT(*) FROM albums")[0]
+        dupes = self.duplicates()
+        sizes = {row[0]: row[1] or 0 for row in self.q("SELECT id, size FROM photos")}
+        dupe_bytes = sum(sizes.get(i, 0) for g in dupes for i in g["ids"][1:])
+        now = time.time()
+        if now - self._cache_size[0] > 60:
+            total = 0
+            for d in (self.thumbs, self.previews):
+                for e in os.scandir(d):
+                    try:
+                        total += e.stat().st_size
+                    except OSError:
+                        pass
+            self._cache_size = (now, total)
+        return {
+            "items": r["n"], "bytes": r["b"],
+            "photos": {"count": r["pn"], "bytes": r["pb"]}, "videos": {"count": r["vn"], "bytes": r["vb"]},
+            "screenshots": {"count": r["sn"], "bytes": r["sb"]}, "favorites": {"count": r["fn"], "bytes": r["fb"]},
+            "backed": {"count": r["cn"], "bytes": r["cb"]}, "queued": {"count": r["qn"], "bytes": r["qb"]},
+            "failed": r["en"], "albums": albums, "years": years,
+            "duplicates": {"groups": len(dupes), "extra": sum(len(g["ids"]) - 1 for g in dupes), "bytes": dupe_bytes},
+            "cache_bytes": self._cache_size[1],
+        }
+
+    def disks(self, extra_paths=()):
+        """Free/used space for every drive that holds a library folder."""
+        per_folder = {row["folder_id"]: row["b"] or 0 for row in self.q(
+            "SELECT folder_id, SUM(size) AS b FROM photos GROUP BY folder_id")}
+        out = {}
+        items = [(f["id"], f["path"]) for f in self.q("SELECT id, path FROM folders")]
+        items += [(None, p) for p in extra_paths]
+        for fid, path in items:
+            if not os.path.isdir(path):
+                continue
+            try:
+                dev = os.stat(path).st_dev
+                du = shutil.disk_usage(path)
+            except OSError:
+                continue
+            drive = os.path.splitdrive(os.path.abspath(path))[0]
+            d = out.setdefault(dev, {"label": drive or _mount_point(path), "total": du.total,
+                                     "used": du.used, "free": du.free, "library": 0, "folders": []})
+            if fid is not None:
+                d["library"] += per_folder.get(fid, 0)
+                d["folders"].append(os.path.basename(path) or path)
+        return sorted(out.values(), key=lambda d: d["label"])
+
+    def detail(self, pid):
+        r = self.one("SELECT * FROM photos WHERE id=?", (pid,))
+        if not r:
+            return None
+        d = {k: r[k] for k in r.keys() if k != "dhash"}
+        d["albums"] = [dict(a) for a in self.q(
+            "SELECT a.id, a.name FROM albums a JOIN album_photos ap ON ap.album_id=a.id "
+            "WHERE ap.photo_id=? ORDER BY a.name", (pid,))]
+        return d
+
+    def path_of(self, pid):
+        r = self.one("SELECT path, ext, kind FROM photos WHERE id=?", (pid,))
+        return (r["path"], r["ext"], r["kind"]) if r else (None, None, None)
+
+    def thumb_path(self, pid):
+        p = self.thumbs / f"{pid}.jpg"
+        return p if p.exists() else None
+
+    def preview_path(self, pid):
+        """A JPEG the window can display, for HEIC/TIFF and other formats."""
+        path, ext, kind = self.path_of(pid)
+        if not path or kind != "image":
+            return None
+        if ext in BROWSER_IMAGE:
+            return Path(path)
+        out = self.previews / f"{pid}.jpg"
+        if not out.exists():
+            try:
+                with Image.open(path) as im:
+                    im = ImageOps.exif_transpose(im).convert("RGB")
+                    im.thumbnail((PREVIEW_MAX, PREVIEW_MAX), Image.LANCZOS)
+                    im.save(out, "JPEG", quality=90)
+            except Exception:
+                return None
+        return out
+
+    # ---------------------------------------------------------------- edit
+    def set_fav(self, ids, value: bool):
+        ids = [int(i) for i in ids]
+        with self.lock:
+            self.db.executemany("UPDATE photos SET fav=? WHERE id=?", [(1 if value else 0, i) for i in ids])
+        self.bump()
+
+    def trash(self, ids):
+        from send2trash import send2trash  # Recycle Bin on Windows; never a permanent delete
+
+        done, errors = [], []
+        for pid in [int(i) for i in ids]:
+            path, _, _ = self.path_of(pid)
+            if not path:
+                continue
+            try:
+                if os.path.exists(path):
+                    send2trash(path)
+                done.append(pid)
+            except Exception as e:  # noqa: BLE001
+                errors.append(f"{os.path.basename(path)}: {e}")
+        self._delete_rows(done)
+        return {"trashed": len(done), "errors": errors}
+
+    def _delete_rows(self, ids):
+        with self.lock:
+            self.db.executemany("DELETE FROM photos WHERE id=?", [(i,) for i in ids])
+        self._drop_cache(ids)
+        self.bump()
+
+    def _drop_cache(self, ids):
+        for i in ids:
+            (self.thumbs / f"{i}.jpg").unlink(missing_ok=True)
+            (self.previews / f"{i}.jpg").unlink(missing_ok=True)
+
+    # -------------------------------------------------------------- albums
+    def albums(self):
+        rows = self.q(
+            "SELECT a.id, a.name, COUNT(ap.photo_id) AS n, "
+            "(SELECT ap2.photo_id FROM album_photos ap2 JOIN photos p ON p.id=ap2.photo_id "
+            " WHERE ap2.album_id=a.id ORDER BY p.taken DESC LIMIT 1) AS cover "
+            "FROM albums a LEFT JOIN album_photos ap ON ap.album_id=a.id "
+            "GROUP BY a.id ORDER BY a.name COLLATE NOCASE")
+        return [{"id": r["id"], "name": r["name"], "count": r["n"], "cover": r["cover"]} for r in rows]
+
+    def create_album(self, name):
+        name = (name or "").strip()[:80]
+        if not name:
+            raise ValueError("Album name is empty")
+        existing = self.one("SELECT id FROM albums WHERE name=?", (name,))
+        if existing:
+            return existing[0]
+        aid = self.x("INSERT INTO albums(name, created) VALUES(?,?)", (name, time.time())).lastrowid
+        self.bump()
+        return aid
+
+    def rename_album(self, aid, name):
+        name = (name or "").strip()[:80]
+        if not name:
+            raise ValueError("Album name is empty")
+        self.x("UPDATE albums SET name=? WHERE id=?", (name, int(aid)))
+        self.bump()
+
+    def delete_album(self, aid):
+        self.x("DELETE FROM albums WHERE id=?", (int(aid),))
+        self.bump()
+
+    def album_add(self, aid, ids):
+        now = time.time()
+        with self.lock:
+            self.db.executemany("INSERT OR IGNORE INTO album_photos(album_id, photo_id, added) VALUES(?,?,?)",
+                                [(int(aid), int(i), now) for i in ids])
+        self.bump()
+
+    def album_remove(self, aid, ids):
+        with self.lock:
+            self.db.executemany("DELETE FROM album_photos WHERE album_id=? AND photo_id=?",
+                                [(int(aid), int(i)) for i in ids])
+        self.bump()
+
+    # ---------------------------------------------------------- duplicates
+    def duplicates(self):
+        rows = self.q("SELECT id, size, dhash, width, height, fav, taken FROM photos "
+                      "WHERE kind='image' AND dhash IS NOT NULL")
+        info = {r["id"]: r for r in rows}
+        names = {r["id"]: r["name"] for r in self.q("SELECT id, name FROM photos WHERE kind='image'")}
+        h = {r["id"]: r["dhash"] & MASK64 for r in rows}
+        parent = {i: i for i in h}
+
+        def find(a):
+            while parent[a] != a:
+                parent[a] = parent[parent[a]]
+                a = parent[a]
+            return a
+
+        def union(a, b):
+            ra, rb = find(a), find(b)
+            if ra != rb:
+                parent[rb] = ra
+
+        exact = {}
+        for i, r in info.items():
+            exact.setdefault((r["size"], h[i]), []).append(i)
+        for grp in exact.values():
+            for other in grp[1:]:
+                union(grp[0], other)
+
+        buckets = {}
+        for i, v in h.items():
+            bits = _popcount(v)
+            if bits < 6 or bits > 58:  # near-blank images: too generic to compare
+                continue
+            for b in range(8):
+                buckets.setdefault((b, (v >> (8 * b)) & 0xFF), []).append(i)
+        for ids in buckets.values():
+            if len(ids) < 2 or len(ids) > 800:
+                continue
+            for a_i in range(len(ids)):
+                a = ids[a_i]
+                ha = h[a]
+                for b in ids[a_i + 1:]:
+                    if _popcount(ha ^ h[b]) <= SIMILAR_BITS:
+                        union(a, b)
+
+        groups = {}
+        for i in h:
+            groups.setdefault(find(i), []).append(i)
+        out = []
+        for ids in groups.values():
+            if len(ids) < 2:
+                continue
+            ids.sort(key=lambda i: (-(info[i]["fav"] or 0),
+                                    -((info[i]["width"] or 0) * (info[i]["height"] or 0)),
+                                    -(info[i]["size"] or 0),
+                                    1 if _COPY_NAME.search(names.get(i, "")) else 0, i))
+            kind = "exact" if len({(info[i]["size"], h[i]) for i in ids}) == 1 else "similar"
+            out.append({"kind": kind, "ids": ids, "taken": max(info[i]["taken"] or 0 for i in ids)})
+        out.sort(key=lambda g: -g["taken"])
+        return out
+
+    # ------------------------------------------------------------ organize
+    def organize(self, ids, dry_run=True):
+        """Move files into <library folder>/<YYYY>/<YYYY-MM>/ by date taken."""
+        plan = []
+        for pid in [int(i) for i in ids]:
+            r = self.one("SELECT p.path, p.taken, p.mtime, f.path AS root FROM photos p "
+                         "JOIN folders f ON f.id=p.folder_id WHERE p.id=?", (pid,))
+            if not r or not os.path.exists(r["path"]):
+                continue
+            lt = time.localtime(r["taken"] or r["mtime"])
+            target = os.path.join(r["root"], f"{lt.tm_year}", f"{lt.tm_year}-{lt.tm_mon:02d}")
+            if os.path.normcase(os.path.dirname(r["path"])) == os.path.normcase(target):
+                continue
+            plan.append((pid, r["path"], target))
+        example = None
+        if plan:
+            example = os.path.join(plan[0][2], os.path.basename(plan[0][1]))
+        if dry_run:
+            return {"count": len(plan), "example": example}
+        moved, errors = 0, []
+        for pid, src, target in plan:
+            try:
+                os.makedirs(target, exist_ok=True)
+                dst = unique_path(Path(target), os.path.basename(src))
+                shutil.move(src, dst)
+                st = os.stat(dst)
+                self.x("UPDATE photos SET path=?, name=?, mtime=? WHERE id=?",
+                       (str(dst), dst.name, st.st_mtime, pid))
+                moved += 1
+            except Exception as e:  # noqa: BLE001
+                errors.append(f"{os.path.basename(src)}: {e}")
+        self.bump()
+        return {"moved": moved, "errors": errors}
