@@ -420,3 +420,15 @@ body.dragging-photos .nav[data-view^="album:"], body.dragging-photos .nav[data-v
 #ctxmenu .has-sub:hover > .cm-sub { display: block; }
 #ctxmenu .cm-sub span { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #ctxmenu .cm-sub em { font-style: normal; color: var(--faint); font-size: 12px; }
+
+/* ---- donate ---- */
+.brandbtns { display: inline-flex; gap: 2px; }
+#donateBtn { padding: 5px; border: 0; background: transparent; color: var(--fav); }
+#donateBtn:hover { background: var(--hover); }
+.donate { display: flex; flex-direction: column; gap: 14px; margin: 4px 0 6px; }
+.donate .bmc { justify-content: center; padding: 11px; font-weight: 650; background: #ffdd00; border-color: #ffdd00; color: #1b1b1b; }
+.donate .bmc:hover { background: #f2d100; }
+.donate .gcash { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 14px; border-radius: 12px; background: #0b5ff2; color: #fff; }
+.donate .gcash b { font-size: 16px; letter-spacing: .3px; }
+.donate .gcash span { font-size: 12.5px; opacity: .9; margin-bottom: 8px; }
+.donate .gcash img { width: 280px; max-width: 100%; border-radius: 10px; background: #fff; display: block; }

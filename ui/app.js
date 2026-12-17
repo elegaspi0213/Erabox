@@ -40,6 +40,7 @@ const I = {
   ext: svg('<path d="M14 4h6v6M20 4l-9 9M18 14v4.5A1.5 1.5 0 0 1 16.5 20h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10"/>'),
   warn: svg('<path d="M12 3 2.5 20h19z"/><path d="M12 10v4.5M12 17.5v.01"/>'),
   palette: svg('<path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.8-.8 1.8-1.8 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-1 .8-1.8 1.8-1.8H17a4 4 0 0 0 4-4C21 6.6 17 3 12 3Z"/><circle cx="7.5" cy="11" r="1.1"/><circle cx="10" cy="7" r="1.1"/><circle cx="14.5" cy="7" r="1.1"/>'),
+  coffee: svg('<path d="M4 9h13v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5z"/><path d="M17 10.5h1.5a2.5 2.5 0 0 1 0 5H17M8 2.5c-.6.8-.6 1.7 0 2.5M12 2.5c-.6.8-.6 1.7 0 2.5"/>'),
   big: svg('<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8 16V8l4 5 4-5v8"/>'),
 };
 
@@ -668,10 +669,24 @@ function openThemes() {
   });
 }
 
+/* ---------------- donate ---------------- */
+const DONATE_URL = 'https://buymeacoffee.com/erabox';
+function openDonate() {
+  const c = openModal(`<h2>Support Erabox</h2><p>Erabox is free. If it helps you, you can buy me a coffee or send a tip through GCash. Thank you!</p>
+    <div class="donate">
+      <button class="bmc" data-open="${DONATE_URL}">${I.coffee}Buy me a coffee</button>
+      <div class="gcash"><b>GCash</b><span>Scan with the GCash app (or any InstaPay app)</span><img src="/ui/gcash-qr.png" alt="GCash QR code"></div>
+    </div>
+    <div class="mbtns"><button class="primary" data-r="1">Close</button></div>`);
+  c.querySelector('[data-r="1"]').onclick = () => closeModal();
+}
+
 /* ---------------- events ---------------- */
 $('#recvBtn').innerHTML = `${I.phone}Receive from phone`;
 $('#themeBtn').innerHTML = I.palette;
 $('#themeBtn').onclick = openThemes;
+$('#donateBtn').innerHTML = I.coffee;
+$('#donateBtn').onclick = openDonate;
 $('#searchIcon').innerHTML = I.search;
 $('#quickBtn').innerHTML = `${I.zap}Quick sort`;
 $('[data-sel="album"]').innerHTML = `${I.albumAdd}Add to album`;
