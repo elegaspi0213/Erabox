@@ -30,7 +30,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from cloud import AuthLost, CloudError, Drive
 from library import Library
-from usb import UsbImport
+from phone_usb import UsbImport
 
 APP_NAME = "Erabox"
 APP_VERSION = "2.4.0"

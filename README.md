@@ -71,7 +71,7 @@ See **GOOGLE_DRIVE_SETUP.md**. You create one free "sign-in key" in Google Cloud
 | `erabox.py` | App entry: window, gallery server (localhost only), phone receive server |
 | `library.py` | Index, thumbnails, duplicates, albums, storage stats |
 | `cloud.py` | Google Drive sign-in and resumable uploads |
-| `usb.py` | Import from a phone over USB (Windows Shell via PowerShell, no extra packages) |
+| `phone_usb.py` | Import from a phone over USB (Windows Shell via PowerShell, no extra packages) |
 | `ui/` | The gallery interface and the phone upload page |
 | `installer/Erabox.iss` | Inno Setup installer script |
 | `build_installer.bat` | Local build: exe + installer |
