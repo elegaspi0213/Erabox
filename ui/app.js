@@ -609,14 +609,20 @@ function playConverted(m, it) {
   m.innerHTML = `<video src="/play/${it.id}?k=${KEY}&v=${it.size}" controls autoplay playsinline></video>`;
   m.querySelector('video').onerror = () => stillShowing(m, it) && videoError(m);
 }
-async function convertVideo(m, it, tries = 0) {
+function showConverting(m) {
   m.innerHTML = `<div class="verr vconv">${I.video}<div>Getting this video ready to play…<br><small>This PC can't play iPhone (HEVC) videos by itself, so Erabox makes a playable copy once.<br>Your original video isn't changed.</small></div>
     <div class="vbar"><i></i></div><small class="vpct">Starting…</small></div>`;
+}
+async function convertVideo(m, it) {
+  showConverting(m);
+  let liveFailed = false;  // if playing while converting fails, wait for the finished copy instead
   let r = await api('video/' + it.id + '/convert', {}).catch(e => ({ state: 'error', error: e.message }));
   let v = null;
   while (r.state === 'running') {
     if (!stillShowing(m, it)) return;  // it keeps converting in the background
-    if (r.playable && (!v || v.dataset.attempt != r.attempt)) v = playLive(m, it, r.attempt, tries);  // start watching while the rest converts
+    if (r.playable && !liveFailed && (!v || v.dataset.attempt != r.attempt)) {
+      v = playLive(m, it, r.attempt, () => { liveFailed = true; v = null; showConverting(m); });
+    }  // start watching while the rest converts
     const bar = m.querySelector('.vbar i'), pct = m.querySelector('.vpct');
     if (bar) bar.style.width = Math.round(r.progress * 100) + '%';
     if (pct) pct.textContent = r.progress >= 0.01 ? Math.round(r.progress * 100) + '%' : 'Starting…';
@@ -635,14 +641,14 @@ async function convertVideo(m, it, tries = 0) {
   v.addEventListener('loadedmetadata', () => { v.currentTime = Math.min(t, v.duration || t); if (!paused) v.play().catch(() => {}); }, { once: true });
   v.onerror = () => stillShowing(m, it) && m.contains(v) && videoError(m);
 }
-function playLive(m, it, attempt, tries) {
+function playLive(m, it, attempt, onFail) {
   m.innerHTML = `<video src="/play/${it.id}?k=${KEY}&v=${it.size}&live=${attempt}" controls autoplay playsinline></video>
     <div class="vlive">Still preparing <span class="vpct"></span>: you can skip ahead once it's done</div>`;
   const v = m.querySelector('video');
   v.dataset.attempt = attempt;
   v.onerror = () => {
     if (!stillShowing(m, it) || !m.contains(v) || v.dataset.final) return;
-    tries < 2 ? convertVideo(m, it, tries + 1) : videoError(m);
+    onFail();
   };
   return v;
 }

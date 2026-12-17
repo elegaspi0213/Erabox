@@ -23,6 +23,7 @@ import threading
 import time
 from pathlib import Path
 
+COPY_VERSION = 2  # bump when old converted copies must be made again (2.5.1-2.5.2 made unplayable ones)
 CACHE_LIMIT = 3 * 1024 ** 3  # bytes of converted copies to keep
 NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0  # CREATE_NO_WINDOW
 
@@ -147,7 +148,7 @@ def _encoders():
     """Encoder settings to try in order. ERABOX_VENC overrides for tests (e.g. libx264)."""
     env = os.environ.get("ERABOX_VENC")
     if env:
-        return [["-c:v", env]]
+        return [["-c:v", *env.split()]]
     # The graphics card's encoder first (fast), then Microsoft's software encoder.
     return [["-c:v", "h264_mf", "-hw_encoding", "1", "-b:v", "8M"], ["-c:v", "h264_mf", "-b:v", "8M"]]
 
@@ -189,7 +190,8 @@ class Playback:
 
     def _out(self, pid, path):
         st = os.stat(path)
-        sig = hashlib.md5(f"{path}|{st.st_size}|{int(st.st_mtime)}".encode("utf-8", "replace")).hexdigest()[:10]
+        # COPY_VERSION is part of the name, so copies made by an older, broken build are not reused.
+        sig = hashlib.md5(f"{COPY_VERSION}|{path}|{st.st_size}|{int(st.st_mtime)}".encode("utf-8", "replace")).hexdigest()[:10]
         return self.dir / f"{pid}-{sig}.mp4"
 
     def ready_path(self, pid, path):
@@ -239,6 +241,8 @@ class Playback:
         # ffmpeg writes a fragmented MP4 (a playable piece every second), so the window can
         # start playing it while the rest is still converting (see stream()). At the end it is
         # copied, without re-encoding, into a normal MP4 that can be seeked anywhere.
+        # delay_moov: Windows' H.264 encoder only gives its stream header (SPS/PPS) with the first
+        # frame, so the file header must wait for it; without it the copy can't be played.
         live = out.with_suffix(".live.mp4")
         job["live"] = str(live)
         last_err = ""
@@ -249,7 +253,7 @@ class Playback:
                    "-fpsmax", "30", *enc, "-g", "60",
                    "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
                    "-c:a", "aac", "-b:a", "160k", "-ac", "2",
-                   "-movflags", "empty_moov+default_base_moof", "-frag_duration", "1000000",
+                   "-movflags", "empty_moov+delay_moov+default_base_moof", "-frag_duration", "1000000",
                    "-progress", "pipe:1", "-nostats", str(live)]
             try:
                 p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -279,10 +283,9 @@ class Playback:
                                     "-c", "copy", "-movflags", "+faststart", str(tmp)],
                                    capture_output=True, stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
                 try:
-                    if r.returncode == 0 and tmp.stat().st_size > 0:
-                        os.replace(tmp, out)
-                    else:
-                        shutil.copyfile(live, out)  # the fragmented file plays too
+                    if r.returncode != 0 or tmp.stat().st_size == 0:
+                        raise OSError(r.stderr.decode("utf-8", "replace").strip()[-300:] or "could not finish the copy")
+                    os.replace(tmp, out)
                 except OSError as e:
                     last_err = str(e)
                     break
