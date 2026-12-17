@@ -197,3 +197,16 @@
     if (parts.length) requestAnimationFrame(tick); else running = false;
   }
 })();
+
+// Demo video: pick the right size, play only while on screen
+(() => {
+  const v = document.getElementById('demoVideo');
+  if (!v) return;
+  v.src = matchMedia('(max-width: 800px)').matches ? v.dataset.srcSmall : v.dataset.srcLarge;
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (reduce) { v.controls = true; return; }
+  new IntersectionObserver(([e]) => {
+    if (e.isIntersecting) v.play().catch(() => { v.controls = true; });
+    else v.pause();
+  }, { threshold: 0.35 }).observe(v);
+})();
