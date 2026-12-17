@@ -4,3 +4,4 @@ installer/Output/
 __pycache__/
 *.spec
 google_client.json
+msix-test/
