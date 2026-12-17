@@ -29,11 +29,21 @@
   if (art) {
     setTimeout(() => art.classList.add('fan'), reduce ? 0 : 350);
     const st = $('#storage');
-    if (st) setTimeout(() => {
-      st.classList.add('freed');
-      $('#stText').textContent = '64.2 of 128 GB used';
-      $('#stNote').innerHTML = '<span class="warn">●</span> 57 GB freed · photos safe on PC + Drive';
-    }, reduce ? 0 : 2600);
+    if (st) {
+      const fill = $('#stFill'), txt = $('#stText'), note = $('#stNote'), total = 1284;
+      const done = () => { fill.style.width = '100%'; txt.textContent = '1,284 / 1,284'; st.classList.add('freed'); note.innerHTML = '<span class="warn">●</span> Sorted into 2019 › Jan to Dec'; };
+      if (reduce) done();
+      else setTimeout(() => {
+        const t0 = performance.now(), dur = 2600;
+        const step = now => {
+          const p = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - p, 2);
+          fill.style.width = (e * 100).toFixed(1) + '%';
+          txt.textContent = `${Math.round(e * total).toLocaleString()} / 1,284`;
+          if (p < 1) requestAnimationFrame(step); else done();
+        };
+        requestAnimationFrame(step);
+      }, 1500);
+    }
     if (!reduce && matchMedia('(pointer:fine)').matches) {
       const cards = $$('.card', art);
       const hero = $('.hero');
