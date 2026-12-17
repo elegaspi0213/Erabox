@@ -30,8 +30,10 @@ Google sign-in from `%LOCALAPPDATA%\PhotoDrop` to `%LOCALAPPDATA%\Erabox`, and r
 1. Put this folder in a GitHub repository and push it.
 2. GitHub Actions runs **Build Windows installer** automatically. Open the run under the
    **Actions** tab and download **Erabox-Setup** from *Artifacts*.
-3. To publish a version for others, tag it: `git tag v2.4.3 && git push --tags`.
-   The installer then appears under **Releases** with a download link to share.
+3. To publish a version for others, bump the version and push to main:
+   `python bump_version.py 2.4.4`, then commit and push. GitHub sees the new version, tags it,
+   publishes the installer under **Releases** and puts it on the website. Pushes that keep
+   the same version only build. (Tagging by hand, or creating a release in GitHub, still works.)
 
 ### Option B: build on your PC
 Install **Python 3.10+** (tick *Add to PATH*) and **Inno Setup 6**, then double-click

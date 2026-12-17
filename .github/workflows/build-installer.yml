@@ -1,7 +1,11 @@
 # Builds Erabox-Setup.exe on GitHub's Windows machines.
 #  - Every push to main: the installer is attached to the workflow run (Actions tab > run > Artifacts).
-#  - Push a tag like v2.4.3: the installer is also published as a GitHub Release,
-#    and copied to website/downloads/Erabox-Setup.exe on main so the Vercel site serves it.
+#  - Release, automatic: when a push to main carries an APP_VERSION (erabox.py) that has no tag yet,
+#    the run creates tag X.Y.Z on that commit and publishes the release. Pushes that don't change
+#    the version only build. To release, bump the version (python bump_version.py X.Y.Z) and push.
+#  - Release, by hand: push a tag like 2.4.3 or v2.4.3 (or create a release in GitHub's UI).
+#  - A release publishes the installer as a GitHub Release and copies it to
+#    website/downloads/Erabox-Setup.exe on main so the Vercel site serves it.
 name: Build Windows installer
 
 on:
@@ -14,6 +18,12 @@ on:
 permissions:
   contents: write
 
+# One run per branch or tag at a time, so two quick pushes with the same new version
+# can't both create the release: the second one sees the tag and only builds.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: windows-latest
@@ -23,6 +33,35 @@ jobs:
       - name: Check out code
         shell: pwsh
         run: git clone --depth 1 --branch "${{ github.ref_name }}" "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
+
+      # Works out the version and whether this run publishes a release.
+      #  - tag push: release that tag.
+      #  - push to main: release only if APP_VERSION has no tag yet (with or without "v").
+      #  - manual run (workflow_dispatch): build only, unless run on a tag.
+      - name: Decide version and release
+        id: rel
+        shell: pwsh
+        run: |
+          $m = Select-String -Path erabox.py -Pattern '^APP_VERSION\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"' | Select-Object -First 1
+          if (-not $m) { Write-Host "::error::APP_VERSION not found in erabox.py"; exit 1 }
+          $appVer = $m.Matches[0].Groups[1].Value
+          $release = "false"; $tag = ""; $ver = $appVer
+          if ("${{ github.ref_type }}" -eq "tag") {
+            $tag = "${{ github.ref_name }}"; $ver = $tag.TrimStart("v"); $release = "true"
+            if ($ver -ne $appVer) { Write-Host "::warning::Tag $tag differs from APP_VERSION $appVer in erabox.py." }
+          } elseif ("${{ github.event_name }}" -eq "push" -and "${{ github.ref_name }}" -eq "main") {
+            $found = git ls-remote --tags origin "refs/tags/$appVer" "refs/tags/v$appVer"
+            if ($LASTEXITCODE -ne 0) { Write-Host "::error::Could not list tags"; exit 1 }
+            if ($found) {
+              Write-Host "Version $appVer is already released: building only."
+            } else {
+              $release = "true"; $tag = $appVer
+              Write-Host "New version ${appVer}: this run tags $tag and publishes the release."
+            }
+          }
+          "version=$ver" >> $env:GITHUB_OUTPUT
+          "release=$release" >> $env:GITHUB_OUTPUT
+          "tag=$tag" >> $env:GITHUB_OUTPUT
 
       - uses: actions/setup-python@v5
         with:
@@ -61,8 +100,7 @@ jobs:
       - name: Build installer
         shell: pwsh
         run: |
-          $ver = "2.4.3"
-          if ("${{ github.ref_type }}" -eq "tag") { $ver = "${{ github.ref_name }}".TrimStart("v") }
+          $ver = "${{ steps.rel.outputs.version }}"
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$ver" installer\Erabox.iss
 
       - uses: actions/upload-artifact@v4
@@ -70,25 +108,38 @@ jobs:
           name: Erabox-Setup
           path: installer/Output/*.exe
 
+      # On a push to main this also creates the tag on the pushed commit. A tag made with the
+      # workflow token doesn't start another run, so the installer isn't built twice.
       - name: Publish release
-        if: github.ref_type == 'tag'
+        if: steps.rel.outputs.release == 'true'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.rel.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: Erabox ${{ steps.rel.outputs.version }}
           files: installer/Output/*.exe
           generate_release_notes: true
 
       - name: Put installer on the website
-        if: github.ref_type == 'tag'
+        if: steps.rel.outputs.release == 'true'
         shell: pwsh
         run: |
-          $ver = "${{ github.ref_name }}".TrimStart("v")
-          git fetch --depth=1 origin +refs/heads/main:refs/remotes/origin/main
-          git checkout -B main origin/main
-          New-Item -ItemType Directory -Force website/downloads | Out-Null
-          Copy-Item (Get-ChildItem installer/Output/*.exe | Select-Object -First 1).FullName website/downloads/Erabox-Setup.exe -Force
+          $ver = "${{ steps.rel.outputs.version }}"
+          $exe = (Get-ChildItem installer/Output/*.exe | Select-Object -First 1).FullName
           # Commit as the repo owner so Vercel (Hobby plan) deploys it.
           git config user.name "elegaspi0213"
           git config user.email "71624183+elegaspi0213@users.noreply.github.com"
-          git add -f website/downloads/Erabox-Setup.exe
-          git commit -m "Website: Erabox $ver installer"
-          git push origin main
+          # main moves often, so start from the newest main and retry if a push lands in between.
+          for ($i = 1; $i -le 5; $i++) {
+            git fetch --depth=1 origin +refs/heads/main:refs/remotes/origin/main
+            git checkout -f -B main origin/main
+            New-Item -ItemType Directory -Force website/downloads | Out-Null
+            Copy-Item $exe website/downloads/Erabox-Setup.exe -Force
+            git add -f website/downloads/Erabox-Setup.exe
+            git commit -m "Website: Erabox $ver installer"
+            git push origin main
+            if ($LASTEXITCODE -eq 0) { exit 0 }
+            Write-Host "Push refused (main moved?), retrying ($i/5)"
+            Start-Sleep -Seconds (5 * $i)
+          }
+          exit 1
