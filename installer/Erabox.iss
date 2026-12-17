@@ -7,6 +7,7 @@
 #endif
 #define AppPublisher "Erabox"
 #define AppExe "Erabox.exe"
+#define AppURL "https://www.erabox.app"
 
 [Setup]
 ; Keep this AppId the same in every version, so new versions upgrade the old one in place.
@@ -15,6 +16,9 @@ AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
 AppPublisher={#AppPublisher}
+AppPublisherURL={#AppURL}
+AppSupportURL={#AppURL}
+AppUpdatesURL={#AppURL}
 AppComments=Photo gallery that receives photos from your phone over Wi-Fi
 DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
@@ -41,6 +45,10 @@ UsePreviousGroup=no
 RestartApplications=no
 VersionInfoVersion={#AppVersion}
 VersionInfoDescription={#AppName} Setup
+VersionInfoCompany={#AppPublisher}
+VersionInfoProductName={#AppName}
+VersionInfoProductVersion={#AppVersion}
+VersionInfoCopyright=Copyright (C) 2026 {#AppPublisher}
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"

@@ -99,10 +99,17 @@ jobs:
         with:
           python-version: "3.12"
 
+      # PyInstaller is installed from source so its bootloader (the small launcher inside
+      # Erabox.exe) is compiled here with the runner's MSVC. The prebuilt bootloader on PyPI is
+      # shared by thousands of apps, including malware, so antivirus engines often flag any exe
+      # that carries it. A freshly built one is unique to Erabox and gets far fewer false alarms.
       - name: Install dependencies
+        env:
+          PYINSTALLER_COMPILE_BOOTLOADER: "1"
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt pyinstaller
+          python -m pip install -r requirements.txt
+          python -m pip install --verbose --no-cache-dir --no-binary=pyinstaller pyinstaller
 
       # Erabox's published Google sign-in (Desktop app OAuth client JSON), kept in the
       # GOOGLE_OAUTH_CLIENT_JSON repository secret. Without it the app asks users for their own key.
@@ -119,7 +126,7 @@ jobs:
           } else {
             Write-Host "::warning::GOOGLE_OAUTH_CLIENT_JSON secret not set: users must load their own Google key."
           }
-          python -m PyInstaller --noconfirm --clean --windowed --name Erabox `
+          python -m PyInstaller --noconfirm --clean --windowed --noupx --name Erabox `
             --icon assets/erabox.ico --version-file version_info.txt `
             --add-data "ui;ui" @extra --collect-all pillow_heif `
             --add-binary "ffmpeg-bin/ffmpeg.exe;." --add-data "ffmpeg-bin/ffmpeg-LICENSE.txt;." `

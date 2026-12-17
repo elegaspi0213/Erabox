@@ -27,7 +27,7 @@ if exist ffmpeg-bin\ffmpeg.exe (
 
 echo.
 echo === Building Erabox.exe ===
-python -m PyInstaller --noconfirm --clean --windowed --name Erabox ^
+python -m PyInstaller --noconfirm --clean --windowed --noupx --name Erabox ^
   --icon assets\erabox.ico ^
   --version-file version_info.txt ^
   --add-data "ui;ui" %GCLIENT% %FFMPEG% ^

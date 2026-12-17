@@ -5,10 +5,11 @@ VSVersionInfo(
   kids=[
     StringFileInfo([StringTable('040904B0', [
       StringStruct('CompanyName', 'Erabox'),
+      StringStruct('Comments', 'https://www.erabox.app'),
       StringStruct('FileDescription', 'Erabox - photo gallery and phone receiver'),
       StringStruct('FileVersion', '2.5.0'),
       StringStruct('InternalName', 'Erabox'),
-      StringStruct('LegalCopyright', 'Erabox'),
+      StringStruct('LegalCopyright', 'Copyright (C) 2026 Erabox'),
       StringStruct('OriginalFilename', 'Erabox.exe'),
       StringStruct('ProductName', 'Erabox'),
       StringStruct('ProductVersion', '2.5.0')])]),
