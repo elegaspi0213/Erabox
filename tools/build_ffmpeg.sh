@@ -20,11 +20,11 @@ cd "$WORK/src"
   --disable-ffplay --disable-ffprobe --disable-network --disable-iconv \
   --enable-w32threads --enable-mediafoundation --enable-d3d11va --enable-dxva2 \
   --enable-decoder=hevc,h264,mpeg4,aac,alac,mp3,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_f32le \
-  --enable-encoder=h264_mf,aac \
+  --enable-encoder=h264_mf,aac,ppm \
   --enable-hwaccel=hevc_d3d11va,hevc_d3d11va2,h264_d3d11va,h264_d3d11va2,hevc_dxva2,h264_dxva2 \
   --enable-parser=hevc,h264,aac,mpeg4video \
   --enable-demuxer=mov,avi,matroska \
-  --enable-muxer=mp4 \
+  --enable-muxer=mp4,image2pipe \
   --enable-protocol=file,pipe \
   --enable-filter=scale,format,colorspace,setparams,transpose,hflip,vflip,null,anull,aresample,aformat,pan \
   >"$WORK/configure.log" || { tail -40 "$WORK/configure.log"; exit 1; }
