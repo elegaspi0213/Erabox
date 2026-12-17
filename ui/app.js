@@ -297,8 +297,43 @@ function render() {
   const el = $('#content');
   if (!S.items.length) el.innerHTML = emptyState();
   else el.innerHTML = S.view === 'duplicates' ? renderDupes() : S.view === 'largest' ? renderFlat() : renderTimeline();
+  sizeMonths();
   updateSel();
 }
+
+/* Months off screen aren't drawn (content-visibility), so the browser needs their height up front.
+   A flat guess made the scrollbar wrong in big libraries: dragging to the bottom drew the real,
+   taller months and threw you back to the middle. Work out each month's height from its days
+   instead, the same way the CSS lays them out. Called again when the tile size or window changes. */
+function sizeMonths(forget = false) {
+  const c = $('#content'), months = c.querySelectorAll('.month[data-days]');
+  if (!months.length) return;
+  const cs = getComputedStyle(c);
+  const W = c.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  const T = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--tile')) || 190;
+  const first = months[0], h2 = first.querySelector('h2'), h3 = first.querySelector('.day h3');
+  const H2 = h2 ? h2.offsetHeight : 50, H3 = h3 ? h3.offsetHeight + 14 : 36;  // h3 margins 6 + 8
+  if (W <= 0) return;
+  const perRow = Math.max(1, Math.floor((W + 4) / (T + 4)));
+  for (const m of months) {
+    let h = H2, lineW = -1, lineH = 0, lines = 0;
+    for (const n of m.dataset.days.split(',')) {
+      const k = +n, rows = Math.ceil(k / perRow);
+      const dw = Math.min(W, Math.min(k, perRow) * (T + 4) - 4), dh = H3 + rows * (T + 4) - 4 + 10;
+      if (lineW >= 0 && lineW + 18 + dw <= W + 0.5) { lineW += 18 + dw; lineH = Math.max(lineH, dh); continue; }
+      if (lineW >= 0) { h += lineH; lines++; }
+      lineW = dw; lineH = dh;
+    }
+    h += lineH + lines * 6;
+    const v = Math.round(h) + 'px';
+    // "auto" lets the browser keep a month's real height once it has drawn it. After a zoom or
+    // resize those remembered heights are stale, so drop them first (forget) and re-add auto later.
+    m.style.containIntrinsicSize = forget ? v : 'auto ' + v;
+  }
+  if (forget) requestAnimationFrame(() => requestAnimationFrame(() => sizeMonths()));
+}
+let sizeTimer = 0;
+function resizeMonths() { clearTimeout(sizeTimer); sizeTimer = setTimeout(() => sizeMonths(true), 120); }
 
 function tile(it, i, cap = '') {
   const media = it.kind === 'video' && !it.thumb
@@ -317,15 +352,20 @@ function tile(it, i, cap = '') {
 function renderTimeline() {
   const useAdded = S.view === 'recent';
   const tOf = it => (useAdded ? it.added : it.taken) || 0;
-  const monthCount = new Map();
-  for (const it of S.items) { const d = new Date(tOf(it) * 1000); const k = d.getFullYear() * 100 + d.getMonth(); monthCount.set(k, (monthCount.get(k) || 0) + 1); }
+  const monthCount = new Map(), monthDays = new Map();
+  for (const it of S.items) {
+    const t = tOf(it), d = new Date(t * 1000), k = d.getFullYear() * 100 + d.getMonth(), dk = dayKey(t);
+    monthCount.set(k, (monthCount.get(k) || 0) + 1);
+    const days = monthDays.get(k) || monthDays.set(k, []).get(k), last = days[days.length - 1];
+    if (last && last[0] === dk) last[1]++; else days.push([dk, 1]);
+  }
   let h = '', curM = null, curD = null;
   S.items.forEach((it, i) => {
     const t = tOf(it), d = new Date(t * 1000), mk = d.getFullYear() * 100 + d.getMonth(), dk = dayKey(t);
     if (mk !== curM) {
       if (curD !== null) h += '</div></div>';
       if (curM !== null) h += '</div></section>';
-      h += `<section class="month"><h2>${esc(F_MONTH.format(d))}<span>${plural(monthCount.get(mk), 'item')}</span></h2><div class="days">`;
+      h += `<section class="month" data-days="${monthDays.get(mk).map(x => x[1]).join(',')}"><h2>${esc(F_MONTH.format(d))}<span>${plural(monthCount.get(mk), 'item')}</span></h2><div class="days">`;
       curM = mk; curD = null;
     }
     if (dk !== curD) {
@@ -1050,7 +1090,7 @@ $('#search').addEventListener('input', e => {
 const zoom = $('#zoom');
 try { const z = localStorage.getItem('pd.zoom'); if (z) zoom.value = z; } catch (e) { /* no storage */ }
 const applyZoom = () => document.documentElement.style.setProperty('--tile', zoom.value + 'px');
-zoom.addEventListener('input', () => { applyZoom(); try { localStorage.setItem('pd.zoom', zoom.value); } catch (e) { /* ignore */ } });
+zoom.addEventListener('input', () => { applyZoom(); resizeMonths(); try { localStorage.setItem('pd.zoom', zoom.value); } catch (e) { /* ignore */ } });
 applyZoom();
 
 document.addEventListener('keydown', e => {
@@ -1272,6 +1312,7 @@ document.addEventListener('mousedown', e => { if (!e.target.closest('#ctxmenu'))
 $('#content').addEventListener('scroll', () => { if (Date.now() - (DND.menuAt || 0) > 250) closeMenu(); }, { passive: true });
 addEventListener('blur', closeMenu);
 addEventListener('resize', closeMenu);
+addEventListener('resize', resizeMonths);
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#ctxmenu')) { e.stopImmediatePropagation(); closeMenu(); } }, true);
 
 poll();
