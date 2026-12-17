@@ -28,6 +28,12 @@
   const art = $('#heroArt');
   if (art) {
     setTimeout(() => art.classList.add('fan'), reduce ? 0 : 350);
+    const st = $('#storage');
+    if (st) setTimeout(() => {
+      st.classList.add('freed');
+      $('#stText').textContent = '64.2 of 128 GB used';
+      $('#stNote').innerHTML = '<span class="warn">●</span> 57 GB freed · photos safe on PC + Drive';
+    }, reduce ? 0 : 2600);
     if (!reduce && matchMedia('(pointer:fine)').matches) {
       const cards = $$('.card', art);
       const hero = $('.hero');

@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Erabox · Every era, kept.</title>
-<meta name="description" content="Erabox is a free Windows app that moves photos from your iPhone or Android phone to your PC over Wi-Fi, sorts them into a year and month timeline, and backs them up to your own Google Drive.">
+<title>Erabox · Free up your iPhone storage. Keep every memory.</title>
+<meta name="description" content="Phone storage full of old photos? Erabox is a free Windows app that moves them from your iPhone to your PC over Wi-Fi, sorts them by year and month, and backs them up to your Google Drive, so you can free up space without losing a memory.">
 <meta name="theme-color" content="#2a2f9e">
-<meta property="og:title" content="Erabox · Every era, kept.">
-<meta property="og:description" content="Free Windows app: phone photos to your PC over Wi-Fi, sorted by year and month, backed up to your Google Drive.">
+<meta property="og:title" content="Erabox · Free up your iPhone storage. Keep every memory.">
+<meta property="og:description" content="Move years of old photos off your phone to your PC and Google Drive, then free up the space. Free for Windows.">
 <meta property="og:image" content="/img/og.jpg">
 <meta property="og:type" content="website">
 <meta name="twitter:card" content="summary_large_image">
@@ -26,6 +26,7 @@
 <header class="nav" id="nav">
   <a class="brand" href="#top"><img src="/img/icon.png" alt="" width="30" height="30"><span>Erabox</span></a>
   <nav class="links">
+    <a href="#problem">Why Erabox</a>
     <a href="#how">How it works</a>
     <a href="#features">Features</a>
     <a href="#themes">Themes</a>
@@ -45,8 +46,8 @@
     <div class="hero-inner">
       <div class="hero-copy">
         <p class="pill reveal"><span class="dot"></span> Free for Windows 10 and 11 · v2.3.0</p>
-        <h1 class="reveal" style="--d:.05s">Every era,<br><span class="grad">kept.</span></h1>
-        <p class="lead reveal" style="--d:.12s">Send photos from your iPhone to your PC over Wi‑Fi with a QR code. Erabox sorts them into a timeline by year and month, and backs them up to your own Google Drive.</p>
+        <h1 class="reveal" style="--d:.05s">Free up your phone.<br><span class="grad">Keep every memory.</span></h1>
+        <p class="lead reveal" style="--d:.12s">Years of old photos you never scroll back to are filling up your iPhone. Erabox moves them to your PC over Wi‑Fi, sorts them by year and month, and backs them up to your Google Drive. Then delete them from your phone and get your space back.</p>
         <div class="cta reveal" style="--d:.2s">
           <a class="btn btn-lg magnetic" href="/download">
             <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M3 5.5 10 4.5v7H3zm0 13 7 1v-7H3zm8 1.2 10 1.3v-8.5H11zm0-15.4V11.5h10V3z"/></svg>
@@ -54,7 +55,7 @@
           </a>
           <a class="btn btn-ghost" href="#how">See how it works</a>
         </div>
-        <p class="fine reveal" style="--d:.26s">No account. No cables. No iTunes. Your photos stay yours.</p>
+        <p class="fine reveal" style="--d:.26s">No cables. No iTunes. No monthly iCloud plan. Your photos stay yours.</p>
       </div>
 
       <div class="hero-art" id="heroArt" aria-hidden="true">
@@ -62,41 +63,60 @@
         <div class="card c1" data-depth="1.0"><div class="ph p2016"><i class="sun"></i><i class="gr"></i></div><b>2016</b></div>
         <div class="card c2" data-depth="1.4"><div class="ph p2019"><i class="s1"></i><i class="s2"></i><i class="s3"></i><i class="gr"></i></div><b>2019</b></div>
         <div class="card c3" data-depth="1.8"><div class="ph p2022"><i class="s1"></i><i class="s2"></i><i class="gr"></i></div><b>2022</b></div>
+        <div class="storage" id="storage">
+          <div class="st-head"><span>iPhone Storage</span><b id="stText">121.4 of 128 GB used</b></div>
+          <div class="st-bar"><i id="stFill"></i></div>
+          <div class="st-note" id="stNote"><span class="warn">●</span> Storage Almost Full</div>
+        </div>
         <div class="card c4" data-depth="2.2"><div class="ph p2026"><i class="s1"></i><i class="s2"></i><i class="gr"></i></div><b>2026</b></div>
       </div>
     </div>
     <a class="scroll-hint" href="#how" aria-label="Scroll down"><span></span></a>
   </section>
 
+  <!-- PROBLEM -->
+  <section class="section problem" id="problem">
+    <div class="wrap">
+      <p class="eyebrow reveal">Sound familiar?</p>
+      <h2 class="reveal">Your phone is full of<br>years you forgot about.</h2>
+      <div class="grid three">
+        <article class="feat reveal" style="--d:0s"><div class="ic">📵</div><h3>"Storage Almost Full"</h3><p>The warning pops up again. You can't take a video, update an app or install anything new.</p></article>
+        <article class="feat reveal" style="--d:.08s"><div class="ic">🗂️</div><h3>Thousands of old photos</h3><p>Pictures from 2016, 2019, 2022 sit at the bottom of your gallery. You never scroll that far back, but they take up gigabytes.</p></article>
+        <article class="feat reveal" style="--d:.16s"><div class="ic">💔</div><h3>Too precious to delete</h3><p>They're memories, so deleting them feels wrong. Paying every month for more iCloud just to keep them doesn't feel right either.</p></article>
+      </div>
+      <p class="answer reveal">Erabox fixes this. <strong>Move the old years to your PC, back them up to your Google Drive, then clear them off your phone.</strong> The memories stay safe, and your phone gets its space back.</p>
+    </div>
+  </section>
+
   <!-- HOW IT WORKS -->
   <section class="section" id="how">
     <div class="wrap">
       <p class="eyebrow reveal">How it works</p>
-      <h2 class="reveal">Phone to PC in three steps.</h2>
+      <h2 class="reveal">Free up space in three steps.</h2>
       <div class="steps">
         <article class="step reveal" style="--d:0s">
           <div class="step-vis">
             <div class="qr-anim"><div class="qr"></div><div class="scanline"></div></div>
           </div>
           <span class="num">1</span>
-          <h3>Scan the QR code</h3>
-          <p>Click <em>Receive from phone</em> in Erabox and scan the code with your iPhone or Android camera. Both just need the same Wi‑Fi.</p>
+          <h3>Send old photos to your PC</h3>
+          <p>Click <em>Receive from phone</em> in Erabox and scan the QR code with your iPhone camera. Pick the old photos and videos, and they travel over your own Wi‑Fi.</p>
         </article>
         <article class="step reveal" style="--d:.1s">
           <div class="step-vis">
-            <div class="beam"><span class="phone"></span><span class="flow"><i></i><i></i><i></i></span><span class="pc"></span></div>
+            <div class="sorter"><span class="lbl">2019 › 2019‑06 <span class="cloud">☁ Backed up</span></span><div class="gridmini"><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
           </div>
           <span class="num">2</span>
-          <h3>Pick your photos</h3>
-          <p>Choose photos and videos on your phone. They travel straight to your PC over your own network, with live progress for each file.</p>
+          <h3>Sorted and backed up</h3>
+          <p>Erabox puts every photo in a timeline by the year and month it was taken, and backs it up to your own Google Drive. Now there are two safe copies.</p>
         </article>
         <article class="step reveal" style="--d:.2s">
           <div class="step-vis">
-            <div class="sorter"><span class="lbl">Dec 2026</span><div class="gridmini"><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
+            <div class="freeup"><div class="fu-head"><span>iPhone Storage</span><b class="fu-num">121 GB → 64 GB</b></div><div class="fu-bar"><i></i></div><span class="fu-tag">57 GB freed</span></div>
           </div>
           <span class="num">3</span>
-          <h3>Watch them sort</h3>
-          <p>Photos land in a timeline by the date they were taken. HEIC from iPhone works out of the box.</p>
+          <h3>Free up your phone</h3>
+          <p>Once they're safe on your PC and in Drive, delete those old photos in the Photos app, then empty <em>Recently Deleted</em>. Your space is back.</p>
         </article>
       </div>
     </div>
@@ -107,8 +127,8 @@
     <div class="wrap split">
       <div class="copy">
         <p class="eyebrow reveal">Timeline</p>
-        <h2 class="reveal">Years of photos,<br>finally in order.</h2>
-        <p class="reveal">Scroll through every month and day at a glance. Resize thumbnails with a slider, open any photo full screen, and search by name, date, month, year, camera or album.</p>
+        <h2 class="reveal">Every old photo,<br>still one click away.</h2>
+        <p class="reveal">Off your phone doesn't mean gone. Scroll back to any month and day on your PC. Resize thumbnails with a slider, open any photo full screen, and search by name, date, month, year, camera or album.</p>
         <ul class="ticks reveal">
           <li>Grouped by year, month and day taken</li>
           <li>Albums and favorites</li>
@@ -192,6 +212,8 @@
     <div class="wrap narrow">
       <p class="eyebrow reveal">FAQ</p>
       <h2 class="reveal">Questions</h2>
+      <details class="reveal"><summary>Does Erabox delete photos from my phone?</summary><p>No. Erabox only copies them. You decide what to delete, in the Photos app on your phone, after you've checked they're on your PC. Deleted photos sit in <strong>Recently Deleted</strong> for 30 days, so empty that album to actually free the space.</p></details>
+      <details class="reveal"><summary>How do I know my photos are safe before I delete them?</summary><p>Your phone shows <strong>Sent</strong> next to each file as it arrives. In Erabox, the photo's details show whether it's <strong>Backed up</strong> to Google Drive, with a link to open it there. Once both copies are there, it's safe to clear them off your phone.</p></details>
       <details class="reveal"><summary>Windows says "Windows protected your PC". Is it safe?</summary><p>Windows shows this for any new app that is not code‑signed yet. Click <strong>More info</strong>, then <strong>Run anyway</strong>. The warning goes away as more people install Erabox and once it is signed.</p></details>
       <details class="reveal"><summary>Does it work with Android too?</summary><p>Yes. Any phone with a camera and a browser can scan the QR code and send photos, as long as it is on the same Wi‑Fi as your PC.</p></details>
       <details class="reveal"><summary>Do I need iTunes or a cable?</summary><p>No. Everything goes over Wi‑Fi. Setup also lets Erabox through the Windows firewall on private networks so your phone can reach it.</p></details>
@@ -224,7 +246,7 @@
   <section class="final">
     <div class="wrap center">
       <img class="final-icon reveal" src="/img/icon.png" alt="" width="96" height="96">
-      <h2 class="reveal">Bring every era home.</h2>
+      <h2 class="reveal">Get your storage back.<br>Keep every memory.</h2>
       <div class="reveal"><a class="btn btn-lg magnetic" href="/download">Download Erabox for Windows</a></div>
       <p class="fine reveal">Free · Windows 10 and 11</p>
     </div>
