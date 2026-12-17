@@ -80,6 +80,16 @@ function Get-Dcims {
       }
       foreach ($x in $inside) {
         if ([string]$x.Name -eq 'DCIM') { $g = $null; try { $g = $x.GetFolder } catch {}; if ($g) { [void]$list.Add(@{ dev = $dev.Name; folder = $g }); $found = $true } }
+      }      # Some Windows setups show the iPhone's photo folders (202509_a, 100APPLE...) right in the
+      # storage, with no DCIM folder in between: then the storage itself is the photo root.
+      if (-not $found) {
+        foreach ($x in $inside) {
+          if ([string]$x.Name -match '^(\d{6}_|\d{3}APPLE|\d{3}CANON|\d{3}ANDRO)') {
+            $g = $null; try { $g = $store.GetFolder } catch {}
+            if ($g) { [void]$list.Add(@{ dev = $dev.Name; folder = $g }); $found = $true }
+            break
+          }
+        }
       }
     }
     if (-not $found -and $stores.Count -eq 0 -and $Mode -eq 'list') { Emit @{ t = 'locked'; dev = $dev.Name } }
