@@ -189,7 +189,10 @@ class FaceEngine:
 
     def analyze(self, path):
         """(image size, [face dicts]) for one photo file."""
-        im = load_image(path)
+        return self.analyze_image(load_image(path))
+
+    def analyze_image(self, im: Image.Image):
+        """(image size, [face dicts]) for an upright RGB image no bigger than WORK_MAX."""
         out = []
         for x, y, w, h, score, lm in self.detect(im):
             out.append(dict(x=x, y=y, w=w, h=h, score=score,

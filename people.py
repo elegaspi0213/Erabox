@@ -13,6 +13,7 @@ import threading
 import time
 
 import numpy as np
+from PIL import Image
 
 ASSIGN_SIM = 0.40      # cosine to a person's average to join them
 CLUSTER_SIM = 0.45     # cosine between new faces to start a group together
@@ -50,6 +51,8 @@ class PeopleMixin:
         self.face_progress = {"done": 0, "total": 0}
         self.face_error = None
         self._face_engine = None
+        self._engine_lock = threading.Lock()
+        self._faces_dirty = False
         self._face_running = False
         self._face_again = False
         self._face_stop = False
@@ -71,12 +74,28 @@ class PeopleMixin:
         threading.Thread(target=self._faces_worker, daemon=True, name="faces").start()
 
     def _engine(self):
-        if self._face_engine is None:
+        with self._engine_lock:
+            if self._face_engine is None:
+                import faces
+                if not faces.available():
+                    raise RuntimeError("The face models aren't installed.")
+                self._face_engine = faces.FaceEngine()
+            return self._face_engine
+
+    def faces_in_image(self, im):
+        """Faces in an upright RGB photo that is already decoded (during indexing), so the photo
+        isn't read a second time. (size, faces) as analyze() gives, or None to leave it to the worker."""
+        if not self.faces_enabled:
+            return None
+        try:
             import faces
-            if not faces.available():
-                raise RuntimeError("The face models aren't installed.")
-            self._face_engine = faces.FaceEngine()
-        return self._face_engine
+            eng = self._engine()
+            s = min(1.0, faces.WORK_MAX / max(im.size))
+            if s < 1:
+                im = im.resize((max(1, round(im.width * s)), max(1, round(im.height * s))), Image.BILINEAR)
+            return eng.analyze_image(im)
+        except Exception:
+            return None
 
     def _faces_worker(self):
         try:
@@ -98,7 +117,7 @@ class PeopleMixin:
                         since = 0
                         self.group_faces()
                     time.sleep(0.005)
-                if rows:
+                if rows or self._faces_dirty:  # dirty: indexing found faces in HEICs itself
                     self.group_faces()
                 with self.lock:
                     if not self._face_again:
@@ -118,6 +137,10 @@ class PeopleMixin:
             with self.lock:
                 self.db.execute("UPDATE photos SET faces=-1 WHERE id=?", (pid,))
             return
+        self._store_faces(pid, (W, H), found)
+
+    def _store_faces(self, pid, size, found):
+        W, H = size
         with self.lock:
             if not self.db.execute("SELECT 1 FROM photos WHERE id=?", (pid,)).fetchone():
                 return
@@ -126,6 +149,7 @@ class PeopleMixin:
                 "INSERT INTO faces(photo_id, x, y, w, h, px, score, emb) VALUES(?,?,?,?,?,?,?,?)",
                 [(pid, f["x"] / W, f["y"] / H, f["w"] / W, f["h"] / H, round(f["w"]), f["score"],
                   f["emb"].astype(np.float32).tobytes()) for f in found])
+            self._faces_dirty = True
             self.db.execute("UPDATE photos SET faces=1 WHERE id=?", (pid,))
 
     def faces_reset_photo(self, pid):
@@ -137,6 +161,7 @@ class PeopleMixin:
     # ----------------------------------------------------------- grouping
     def group_faces(self):
         with self.lock:
+            self._faces_dirty = False
             rows = self.db.execute("SELECT id, photo_id, emb, person_id, score, px FROM faces").fetchall()
             rejects = {}
             for fid, per in self.db.execute("SELECT face_id, person_id FROM face_rejects"):

@@ -104,6 +104,53 @@ def unique_path(folder: Path, name: str) -> Path:
     return p
 
 
+_POP8 = None
+
+
+def _near_pairs(h: dict):
+    """Pairs of photo ids whose dhashes differ in at most SIMILAR_BITS bits.
+
+    Two 64-bit hashes that differ in at most 6 bits still agree on at least 2 of their 8 bytes,
+    so every such pair shares one of the 28 byte-pair keys. Sorting by each key puts the
+    candidates next to each other; numpy then checks them all at once. This grows about
+    linearly with the library, where comparing within single-byte buckets grew with its square."""
+    global _POP8
+    import numpy as np
+    if _POP8 is None:
+        _POP8 = np.array([bin(i).count("1") for i in range(256)], np.uint8)
+    ids = np.fromiter(h.keys(), np.int64, len(h))
+    hs = np.fromiter(h.values(), np.uint64, len(h))
+    if len(ids) < 2:
+        return []
+    bits = _POP8[hs.view(np.uint8)].reshape(-1, 8).sum(1)
+    keep = (bits >= 6) & (bits <= 58)  # near-blank images: too generic to compare
+    ids, hs = ids[keep], hs[keep]
+    by = [((hs >> np.uint64(8 * b)) & np.uint64(0xFF)).astype(np.int64) for b in range(8)]
+    cand = []
+    for i in range(8):
+        for j in range(i + 1, 8):
+            key = (by[i] << 8) | by[j]
+            order = np.argsort(key, kind="stable")
+            k = key[order]
+            # size of each run of equal keys; skip huge runs (one key shared by >800 photos)
+            starts = np.flatnonzero(np.r_[True, k[1:] != k[:-1]])
+            runs = np.diff(np.r_[starts, len(k)])
+            big = np.repeat(runs > 800, runs)
+            for d in range(1, int(min(runs.max(), 801))):
+                same = (k[d:] == k[:-d]) & ~big[d:]
+                if not same.any():
+                    break
+                a, b = order[:-d][same], order[d:][same]
+                cand.append(np.stack([np.minimum(a, b), np.maximum(a, b)], 1))
+    if not cand:
+        return []
+    pairs = np.concatenate(cand)
+    x = hs[pairs[:, 0]] ^ hs[pairs[:, 1]]
+    pairs = pairs[_POP8[x.view(np.uint8)].reshape(-1, 8).sum(1) <= SIMILAR_BITS]
+    code = np.unique(pairs[:, 0] * len(ids) + pairs[:, 1])  # a pair can share several keys
+    return list(zip(ids[code // len(ids)].tolist(), ids[code % len(ids)].tolist()))
+
+
 class Library(PeopleMixin):
     def __init__(self, data_dir):
         self.dir = Path(data_dir)
@@ -128,6 +175,7 @@ class Library(PeopleMixin):
         self._vthumb_running = False
         self._vthumb_failed = set()
         self._cache_size = (0, 0)
+        self._dupes = None
 
     # ------------------------------------------------------------------ db
     def _schema(self):
@@ -343,6 +391,8 @@ class Library(PeopleMixin):
             (self.previews / f"{pid}.jpg").unlink(missing_ok=True)
             if not new and meta["kind"] == "image":
                 self.faces_reset_photo(pid)
+            if meta["faces"] is not None:
+                self._store_faces(pid, *meta["faces"])
             if meta["thumb_bytes"]:
                 (self.thumbs / f"{pid}.jpg").write_bytes(meta["thumb_bytes"])
             self.bump()
@@ -364,7 +414,8 @@ class Library(PeopleMixin):
         ext = os.path.splitext(name)[1].lower()
         m = dict(name=name, ext=ext, size=st.st_size, mtime=st.st_mtime,
                  kind="video" if ext in VIDEO_EXT else "image", taken=None, width=None,
-                 height=None, make=None, model=None, shot=0, dhash=None, thumb=0, thumb_bytes=None)
+                 height=None, make=None, model=None, shot=0, dhash=None, thumb=0, thumb_bytes=None,
+                 faces=None)
         if m["kind"] == "image":
             try:
                 with Image.open(path) as im:
@@ -399,6 +450,11 @@ class Library(PeopleMixin):
                     t.save(buf, "JPEG", quality=82)
                     m["thumb_bytes"] = buf.getvalue()
                     m["thumb"] = 1
+                    if ext not in (".jpg", ".jpeg"):
+                        # HEIC/PNG/TIFF were just decoded in full, which is most of the work for
+                        # People too: look for faces now instead of decoding the photo again later.
+                        # (JPEGs decode cheaply at reduced size, so the People worker does those.)
+                        m["faces"] = self.faces_in_image(im2)
                     g = t.convert("L").resize((9, 8), Image.LANCZOS)
                     px = list(g.getdata())
                     v = 0
@@ -655,6 +711,19 @@ class Library(PeopleMixin):
 
     # ---------------------------------------------------------- duplicates
     def duplicates(self):
+        """Duplicate groups, remembered until the photos change (the Storage page asks for them on
+        every refresh, and working them out takes a while in a big library)."""
+        key = tuple(self.one(
+            "SELECT COUNT(*), MAX(id), TOTAL(dhash), TOTAL(size), TOTAL(fav), TOTAL(taken), "
+            "TOTAL(width * height), TOTAL(LENGTH(name)) FROM photos WHERE kind='image'"))
+        cached = self._dupes
+        if cached and cached[0] == key:
+            return [dict(g, ids=list(g["ids"])) for g in cached[1]]
+        out = self._find_duplicates()
+        self._dupes = (key, [dict(g, ids=list(g["ids"])) for g in out])
+        return out
+
+    def _find_duplicates(self):
         rows = self.q("SELECT id, size, dhash, width, height, fav, taken FROM photos "
                       "WHERE kind='image' AND dhash IS NOT NULL")
         info = {r["id"]: r for r in rows}
@@ -680,22 +749,8 @@ class Library(PeopleMixin):
             for other in grp[1:]:
                 union(grp[0], other)
 
-        buckets = {}
-        for i, v in h.items():
-            bits = _popcount(v)
-            if bits < 6 or bits > 58:  # near-blank images: too generic to compare
-                continue
-            for b in range(8):
-                buckets.setdefault((b, (v >> (8 * b)) & 0xFF), []).append(i)
-        for ids in buckets.values():
-            if len(ids) < 2 or len(ids) > 800:
-                continue
-            for a_i in range(len(ids)):
-                a = ids[a_i]
-                ha = h[a]
-                for b in ids[a_i + 1:]:
-                    if _popcount(ha ^ h[b]) <= SIMILAR_BITS:
-                        union(a, b)
+        for a, b in _near_pairs(h):
+            union(a, b)
 
         groups = {}
         for i in h:
