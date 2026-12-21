@@ -34,7 +34,7 @@ from phone_usb import UsbImport
 from video import Playback
 
 APP_NAME = "Erabox"
-APP_VERSION = "2.6.2"
+APP_VERSION = "2.6.3"
 LAN_PORT = 8765
 CHUNK = 1024 * 1024
 
@@ -824,6 +824,35 @@ def serve_instance(sock):
             return
 
 
+def patch_webview_dll_lookup():
+    """Stop pywebview crashing when one of its WebView2Loader.dll folders is missing.
+
+    pywebview's Edge backend adds the win-arm64, win-x64 and win-x86 loader folders to PATH
+    and raises FileNotFoundError ("Cannot find win-arm64") if any one of them is missing, even
+    though Windows only ever loads the one that matches the process (x64 here, also on ARM PCs,
+    where Erabox runs under emulation). On some ARM PCs the arm64 copy is not there, so look the
+    folders up ourselves and let a missing one pass.
+    """
+    try:
+        import webview.util as wutil
+    except Exception:
+        return
+    original = getattr(wutil, "interop_dll_path", None)
+    if original is None or getattr(original, "_erabox_patched", False):
+        return
+
+    def interop_dll_path(dll_name):
+        try:
+            return original(dll_name)
+        except FileNotFoundError:
+            if dll_name.startswith("win-"):
+                return ""  # an empty PATH entry is harmless
+            raise
+
+    interop_dll_path._erabox_patched = True
+    wutil.interop_dll_path = interop_dll_path
+
+
 def main():
     global WINDOW
     ap = argparse.ArgumentParser(description="Erabox gallery")
@@ -875,6 +904,7 @@ def main():
             import webview
 
             if sys.platform == "win32":
+                patch_webview_dll_lookup()
                 try:
                     import ctypes
 
@@ -886,6 +916,11 @@ def main():
             webview.start()
             return
         except ImportError:
+            webbrowser.open(url)
+        except Exception as e:
+            # The built-in window could not start (for example a missing WebView2 file).
+            # Erabox still works in the default browser, so open it there instead of crashing.
+            print(f"Erabox window failed, opening in browser: {e!r}", file=sys.stderr, flush=True)
             webbrowser.open(url)
     else:
         webbrowser.open(url)
