@@ -94,6 +94,20 @@ def _mount_point(path):
     return p
 
 
+def drive_present(path) -> bool:
+    """True when the drive holding path is connected (the folder itself may be missing)."""
+    p = os.path.abspath(str(path))
+    drive = os.path.splitdrive(p)[0]
+    if drive:
+        return os.path.isdir(drive + os.sep)
+    while not os.path.exists(p):  # no drive letters (Linux, tests): nearest existing parent
+        parent = os.path.dirname(p)
+        if parent == p:
+            return False
+        p = parent
+    return True
+
+
 def unique_path(folder: Path, name: str) -> Path:
     p = Path(folder) / name
     stem, suffix = p.stem, p.suffix
@@ -244,7 +258,27 @@ class Library(PeopleMixin):
             "SELECT f.id, f.path, COUNT(p.id) AS n FROM folders f "
             "LEFT JOIN photos p ON p.folder_id=f.id GROUP BY f.id ORDER BY f.path")
         return [{"id": r["id"], "path": r["path"], "name": os.path.basename(r["path"]) or r["path"],
-                 "count": r["n"], "online": os.path.isdir(r["path"])} for r in rows]
+                 "count": r["n"], "online": os.path.isdir(r["path"]),
+                 "drive": drive_present(r["path"])} for r in rows]
+
+    def watch_folders_async(self, interval=4.0):
+        """Notices drives coming and going (an external drive plugged in or pulled out):
+        refreshes the window and rescans a folder as soon as it is back."""
+        def run():
+            last = {}
+            while True:
+                try:
+                    now = {r["id"]: os.path.isdir(r["path"]) for r in self.q("SELECT id, path FROM folders")}
+                    back = [i for i, ok in now.items() if ok and last.get(i) is False]
+                    if any(last.get(i, ok) != ok for i, ok in now.items()):
+                        self.bump()
+                    if back:
+                        self.scan_async()
+                    last = now
+                except Exception:
+                    pass
+                time.sleep(interval)
+        threading.Thread(target=run, daemon=True, name="drive-watch").start()
 
     def folder_for(self, path):
         np = os.path.normcase(os.path.abspath(path))
@@ -273,15 +307,17 @@ class Library(PeopleMixin):
             self._scan_lock.release()
 
     def _scan_once(self):
-        known = {r["path"]: (r["id"], r["size"], r["mtime"])
-                 for r in self.q("SELECT id, path, size, mtime FROM photos")}
+        known = {r["path"]: (r["id"], r["size"], r["mtime"], r["folder_id"])
+                 for r in self.q("SELECT id, path, size, mtime, folder_id FROM photos")}
         seen, todo = set(), []
-        for f in self.q("SELECT id, path FROM folders"):
+        folders = self.q("SELECT id, path FROM folders")
+        for f in folders:
             root = f["path"]
             if not os.path.isdir(root):
-                continue
+                continue  # e.g. an external drive that isn't plugged in: keep its photos as they are
             for dirpath, dirnames, filenames in os.walk(root):
-                dirnames[:] = [d for d in dirnames if not d.startswith((".", "$"))]
+                dirnames[:] = [d for d in dirnames
+                               if not d.startswith((".", "$")) and d != "System Volume Information"]
                 for fn in filenames:
                     if fn.startswith("."):
                         continue
@@ -298,7 +334,12 @@ class Library(PeopleMixin):
                     if k and k[1] == st.st_size and abs((k[2] or 0) - st.st_mtime) < 1:
                         continue
                     todo.append((p, st))
-        gone = [v[0] for p, v in known.items() if p not in seen and not os.path.exists(p)]
+        # Only forget files whose folder is still there now. A drive unplugged before or during
+        # the scan makes its files look deleted, and forgetting them would lose their albums,
+        # favorites, faces and backup state.
+        online = {f["id"] for f in folders if os.path.isdir(f["path"])}
+        gone = [v[0] for p, v in known.items()
+                if p not in seen and v[3] in online and not os.path.exists(p)]
         if gone:
             self._delete_rows(gone)
         self.progress = {"done": 0, "total": len(todo)}
@@ -332,6 +373,8 @@ class Library(PeopleMixin):
                 rows = self.q("SELECT id, path FROM photos WHERE kind='video' AND thumb=0 ORDER BY taken DESC")
                 rows = [r for r in rows if r["id"] not in self._vthumb_failed]
                 for n, r in enumerate(rows, 1):
+                    if not os.path.exists(r["path"]):
+                        continue  # its drive isn't plugged in: try again after the next scan
                     im = video_frame(r["path"], THUMB_SHORT)
                     if im is None:
                         self._vthumb_failed.add(r["id"])
@@ -576,8 +619,14 @@ class Library(PeopleMixin):
         out = {}
         items = [(f["id"], f["path"]) for f in self.q("SELECT id, path FROM folders")]
         items += [(None, p) for p in extra_paths]
+        offline = {}
         for fid, path in items:
             if not os.path.isdir(path):
+                if fid is not None:  # a drive that isn't plugged in right now
+                    label = os.path.splitdrive(os.path.abspath(path))[0] or path
+                    d = offline.setdefault(label, {"label": label, "offline": True, "library": 0, "folders": []})
+                    d["library"] += per_folder.get(fid, 0)
+                    d["folders"].append(os.path.basename(path) or path)
                 continue
             try:
                 dev = os.stat(path).st_dev
@@ -590,13 +639,15 @@ class Library(PeopleMixin):
             if fid is not None:
                 d["library"] += per_folder.get(fid, 0)
                 d["folders"].append(os.path.basename(path) or path)
-        return sorted(out.values(), key=lambda d: d["label"])
+        return sorted(out.values(), key=lambda d: d["label"]) + sorted(offline.values(), key=lambda d: d["label"])
 
     def detail(self, pid):
         r = self.one("SELECT * FROM photos WHERE id=?", (pid,))
         if not r:
             return None
         d = {k: r[k] for k in r.keys() if k != "dhash"}
+        d["online"] = os.path.exists(r["path"])
+        d["drive"] = os.path.splitdrive(r["path"])[0] or None
         d["albums"] = [dict(a) for a in self.q(
             "SELECT a.id, a.name FROM albums a JOIN album_photos ap ON ap.album_id=a.id "
             "WHERE ap.photo_id=? ORDER BY a.name", (pid,))]

@@ -502,7 +502,10 @@ class Drive:
             self.wake.wait(10)
             self.wake.clear()
             while self.connected and not self.paused:
-                row = self.lib.one("SELECT id FROM photos WHERE cloud_state='queued' ORDER BY taken DESC LIMIT 1")
+                # Skip files on a drive that isn't plugged in; they upload once it's back.
+                off = [f["id"] for f in self.lib.folders() if not f["online"]]
+                row = self.lib.one("SELECT id FROM photos WHERE cloud_state='queued' AND folder_id NOT IN (%s) "
+                                   "ORDER BY taken DESC LIMIT 1" % ",".join("?" * len(off)), off)
                 if not row:
                     break
                 pid = row[0]
