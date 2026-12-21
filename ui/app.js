@@ -165,7 +165,7 @@ function renderNav() {
       : '<div class="navempty">Select photos, then “Add to album”.</div>')
     + `<div id="dropNewAlbum" class="nav dropnew">${I.plus}<span>Drop here: new album</span></div>`
     + `<div class="navh">Folders<button class="mini" data-act="addFolder" title="Add a folder from this PC">${I.plus}</button></div>`
-    + st.folders.map(f => item('folder:' + f.id, 'folder', f.name, f.count, f.online ? '' : '<i class="off" title="Folder not found">!</i>', f.path)).join('');
+    + st.folders.map(f => item('folder:' + f.id, 'folder', f.name, f.count, f.online ? '' : `<i class="off" title="${f.drive ? 'Folder not found' : 'Drive not connected. Plug it in to see these photos again.'}">!</i>`, f.path + (f.online ? '' : f.drive ? ' (folder not found)' : ' (drive not connected)'))).join('');
   $('#nav').innerHTML = h;
 }
 function driveNavItem() {
@@ -212,6 +212,7 @@ async function poll() {
     const first = !S.status;
     S.status = st;
     if (first) applyTheme(st.theme, false);
+    askSaveDir();
     renderNav(); renderIndexing(); renderStorageCard(); renderUsbChip();
     if (S.recv) drawReceive();
     if (S.usb) drawUsb();
@@ -540,6 +541,56 @@ async function organizeIds(ids) {
   toast(`Moved ${plural(r.moved, 'file')}` + (r.errors.length ? ` · ${r.errors.length} failed: ${r.errors[0]}` : ''), !!r.errors.length);
   refreshAll();
 }
+// Where received and imported photos go. Any drive works, external drives too.
+function changeSaveDir() {
+  return safe(async () => {
+    const p = await pickFolderPath('Save new photos to (any drive, external drives too)'); if (!p) return;
+    const r = await api('phone/savedir', { path: p }); await poll1();
+    toast(`New photos will be saved to ${r.path || p}`);
+    if (S.view === 'storage') { S.stats = await api('stats'); renderPage(); }
+  });
+}
+// "Save to" picker for each import: the current folder, folders used before (other drives,
+// external drives), Pictures\Erabox, or any other folder.
+function fillSaveSelect(sel) {
+  if (!sel || document.activeElement === sel) return;
+  const p = S.status.phone;
+  const opts = (p.save_choices || []).map(c => `<option value="${esc(c.path)}"${c.path === p.save_wanted ? ' selected' : ''}${c.online ? '' : ' disabled'}>${esc(c.path)}  ·  ${c.online ? (c.free != null ? fmtSize(c.free) + ' free' : '') : 'not connected'}</option>`).join('')
+    + '<option value="__pick">Another folder or drive…</option>';
+  if (sel.dataset.sig !== opts) { sel.innerHTML = opts; sel.dataset.sig = opts; }
+  sel.onchange = () => safe(async () => {
+    const v = sel.value;
+    sel.dataset.sig = '';
+    sel.blur();
+    if (v === '__pick') await changeSaveDir();
+    else { await api('phone/savedir', { path: v }); await poll1(); toast(`Saving to ${v}`); }
+    fillSaveSelect(sel);
+  });
+}
+// First time Erabox opens: ask where photos from the phone should go.
+let askedSaveDir = false;
+function askSaveDir() {
+  const p = S.status.phone;
+  if (askedSaveDir || !p.ask_save_dir || !$('#modal').hidden) return;
+  askedSaveDir = true;
+  const here = (p.save_choices || []).find(c => c.path === p.save_wanted);
+  const c = openModal(`<h2>Where should Erabox save your photos?</h2>
+    <p class="muted">Photos you move off your phone (over Wi-Fi or with a cable) are saved in this folder. You can pick another drive or an external drive, and you can change it every time you import.</p>
+    <div class="savepick">
+      <button class="savech" data-sp="here">${I.disk}<span><b>This PC</b><small>${esc(p.save_wanted)}${here?.free != null ? ` · ${fmtSize(here.free)} free` : ''}</small></span></button>
+      <button class="savech" data-sp="pick">${I.folder}<span><b>Choose a folder</b><small>Another drive or an external hard drive</small></span></button>
+    </div>`);
+  c.querySelector('[data-sp="here"]').onclick = () => safe(async () => { await api('phone/savedir', { path: p.save_wanted }); closeModal(); await poll1(); });
+  c.querySelector('[data-sp="pick"]').onclick = () => safe(async () => {
+    const f = await pickFolderPath('Save photos to'); if (!f) return;
+    const r = await api('phone/savedir', { path: f }); closeModal(); await poll1();
+    toast(`Photos will be saved to ${r.path || f}`);
+  });
+}
+function saveOfflineNote() {
+  const p = S.status.phone;
+  return p.save_offline ? `<div class="note">${I.warn}<span><b>${esc(p.save_wanted)}</b> isn't connected right now, so new photos go to <b>${esc(p.save_dir)}</b> on this PC. Plug the drive back in and Erabox switches back by itself.</span></div>` : '';
+}
 async function pickFolderPath(title) {
   const r = await api('folders/pick', {});
   if (r.native) return r.path || null;
@@ -555,6 +606,7 @@ const actions = {
     const r = await api('albums/create', { name, ids: [...S.sel] });
     toast(`Created “${name}”`); await poll1(); go('album:' + r.id);
   },
+  changeSaveDir,
   async addFolder() {
     const p = await pickFolderPath('Add a folder');
     if (!p) return;
@@ -684,17 +736,33 @@ function showViewer() {
     m.innerHTML = (it.thumb ? `<img class="lo" src="${thumbURL(it)}" alt="">` : '') + `<img class="hi" src="${viewURL(it)}" alt="">`;
     const hi = m.querySelector('.hi');
     hi.onload = () => m.querySelector('.lo')?.remove();
-    hi.onerror = () => { m.querySelector('.lo') || (m.innerHTML = `<div class="verr">${I.images}<div>Can't display this file</div><button data-vact="reveal">${I.folder}Show in folder</button></div>`); };
+    hi.onerror = async () => {
+      if (await showOffline(m, it)) return;
+      m.querySelector('.lo') || (m.innerHTML = `<div class="verr">${I.images}<div>Can't display this file</div><button data-vact="reveal">${I.folder}Show in folder</button></div>`);
+    };
   }
   for (const d of [1, -1, 2]) { const n = S.items[S.vIdx + d]; if (n && n.kind === 'image') new Image().src = viewURL(n); }
   if (!$('#vPanel').hidden) loadInfo(it);
 }
 // Videos: play the file as it is when this PC can. iPhone HEVC videos need Windows' paid
 // HEVC codec, so for those Erabox makes a playable H.264 copy once (see video.py) and plays that.
+// A photo on an external drive that isn't plugged in: keep its thumbnail and say where it is.
+async function showOffline(m, it) {
+  const d = await api('photo/' + it.id).catch(() => null);
+  if (!d || d.online !== false || !stillShowing(m, it)) return false;
+  const where = d.drive ? `drive ${esc(d.drive)}` : 'a drive';
+  const msg = `This is on ${where}, which isn't connected. Plug it in to see it.`;
+  m.querySelector('.hi')?.remove();
+  if (m.querySelector('.lo')) m.insertAdjacentHTML('beforeend', `<div class="vlive">${msg}</div>`);
+  else m.innerHTML = `<div class="verr">${I.disk}<div>${msg}</div></div>`;
+  return true;
+}
 const HEVC_OK = (() => { try { return MediaSource.isTypeSupported('video/mp4; codecs="hvc1.2.4.L153.B0"'); } catch { return false; } })();
 const stillShowing = (m, it) => m.dataset.vid == it.id && !$('#viewer').hidden;
 const videoError = (m, msg) => {
   m.innerHTML = `<div class="verr">${I.video}<div>This video can't play inside Erabox${msg ? `<br><small>${esc(msg)}</small>` : ''}</div><button data-vact="reveal">${I.folder}Show in folder</button></div>`;
+  const it = S.items[S.vIdx];
+  if (it) showOffline(m, it);  // its drive is unplugged: say so instead
 };
 async function playVideo(m, it) {
   const info = await api('video/' + it.id).catch(() => null);
@@ -825,7 +893,8 @@ function openReceive() {
     <div class="usbcta">${I.phone}<span><b>Moving hundreds of photos?</b> Use a USB cable instead. It's faster and needs no free space on the phone.</span><button class="primary" id="rUsb">Use a cable</button></div>
     <div class="urlrow"><input id="rUrl" readonly><button id="rCopy">Copy</button></div>
     <div class="rrow">Network <select id="rIp"></select><button class="ghost" id="rNew" title="Make a new link; the old one stops working">New link</button></div>
-    <div class="rrow">Saving to <code id="rDir"></code><button class="ghost" id="rDir2">Change</button></div>
+    <label class="rrow saverow">Save to <select id="rDir"></select></label>
+    <div id="rOff"></div>
     <div id="rState" class="rstate"></div>
     <div class="small">Phone not connecting? Make sure Windows treats your Wi-Fi as a <b>Private</b> network, and that Erabox is allowed through the firewall.</div>
   </div></div><div class="mbtns"><button id="rDone">Done</button></div>`, 'wide');
@@ -835,10 +904,6 @@ function openReceive() {
   $('#rCopy').onclick = () => { navigator.clipboard?.writeText($('#rUrl').value); toast('Link copied'); };
   $('#rIp').onchange = e => safe(async () => { await api('phone/ip', { ip: e.target.value }); await poll1(); drawReceive(); });
   $('#rNew').onclick = () => safe(async () => { await api('phone/newlink', {}); await poll1(); drawReceive(); toast('New link made. Scan the new code.'); });
-  $('#rDir2').onclick = () => safe(async () => {
-    const p = await pickFolderPath('Save received photos to'); if (!p) return;
-    await api('phone/savedir', { path: p }); await poll1(); drawReceive();
-  });
   drawReceive();
 }
 async function drawReceive() {
@@ -851,7 +916,8 @@ async function drawReceive() {
     const r = await api('qr?text=' + encodeURIComponent(p.url)).catch(() => ({}));
     drawQR($('#qr'), r.matrix);
   }
-  $('#rDir').textContent = p.save_dir;
+  fillSaveSelect($('#rDir'));
+  $('#rOff').innerHTML = saveOfflineNote();
   const st = $('#rState'), got = p.received - R.base;
   if (p.error && got <= 0) { st.className = 'rstate bad'; st.textContent = 'Problem: ' + p.error; }
   else if (got > 0) { st.className = 'rstate ok'; st.innerHTML = `${I.check} Received ${plural(got, 'file')}. They're in your library now.`; }
@@ -860,7 +926,7 @@ async function drawReceive() {
 }
 /* ---------------- import over USB cable ---------------- */
 function openUsb() {
-  openModal(`<h2>Import from your phone with a USB cable</h2><div id="usbBody"></div><div class="mbtns" id="usbBtns"></div>`, 'wide');
+  openModal(`<h2>Import from your phone with a USB cable</h2><div id="usbBody"></div><label class="rrow saverow" id="uSaveRow">Save to <select id="uDir"></select></label><div id="uOff"></div><div class="mbtns" id="usbBtns"></div>`, 'wide');
   S.usb = { sel: null, open: new Set(), drawn: '' };
   renderUsbChip();
   drawUsb();
@@ -873,6 +939,10 @@ function usbPickSummary(groups) {
 }
 function drawUsb(force) {
   const U = S.usb, body = $('#usbBody'); if (!U || !body) return;
+  const copying = S.status.usb?.stage === 'copying';
+  $('#uSaveRow').hidden = copying;
+  fillSaveSelect($('#uDir'));
+  $('#uOff').innerHTML = copying ? '' : saveOfflineNote();
   const st = S.status.usb || { stage: 'idle' };
   const btns = $('#usbBtns');
   const sig = st.stage + (st.stage === 'ready' ? st.total : '');
@@ -1485,8 +1555,15 @@ function storagePage() {
     ${statCard('copy', 'Duplicate copies', d.extra.toLocaleString(), d.extra ? `${fmtSize(d.bytes)} you could free` : 'none found', 'duplicates', d.extra ? 'hl' : '')}
     ${statCard('cloudOk', 'In Google Drive', st.backed.count.toLocaleString(), S.status.drive.connected ? fmtSize(st.backed.bytes) : 'not connected', 'drive')}
   </div>`;
+  const P = S.status.phone;
+  h += `<div class="card savecard"><h3>${I.folder}Where new photos are saved</h3>
+    <div class="kv"><span><code>${esc(st.save_dir || P.save_wanted)}</code></span><button class="ghost" data-act="changeSaveDir">Change</button></div>
+    ${saveOfflineNote()}
+    <div class="muted small">Photos from your phone (Wi-Fi or cable) go here. Pick any folder: another drive, or an external drive. Photos already in your library stay where they are. To show photos that are already on another drive, use <b>+</b> next to Folders in the sidebar.</div></div>`;
   h += '<div class="cards two">';
   h += `<div class="card"><h3>Disk space</h3>` + st.disks.map(k => {
+    if (k.offline) return `<div class="disk"><div class="kv"><span><b>${esc(k.label)}</b> <span class="muted">${esc(k.folders.join(', '))}</span></span><span class="muted">Not connected</span></div>
+      <div class="muted small">${fmtSize(k.library)} of photos on this drive. Plug it in to see them again. Albums, favorites and people are kept.</div></div>`;
     const other = Math.max(0, k.used - k.library), low = k.free / k.total < 0.1;
     return `<div class="disk"><div class="kv"><span><b>${esc(k.label)}</b> <span class="muted">${esc(k.folders.join(', '))}</span></span><span class="${low ? 'lowt' : ''}"><b>${fmtSize(k.free)}</b> free of ${fmtSize(k.total)}</span></div>
       ${meter([{ pct: k.library / k.total * 100, c: 'lib', t: `Erabox library: ${fmtSize(k.library)}` }, { pct: other / k.total * 100, c: 'other', t: `Other files: ${fmtSize(other)}` }])}

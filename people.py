@@ -9,6 +9,7 @@ The user names people, merges two by giving them the same name, hides strangers,
 takes out wrong photos ("Not this person", remembered so the face never goes back).
 All of it stays on this PC (library.db and the faces/ crop cache).
 """
+import os
 import threading
 import time
 
@@ -131,6 +132,8 @@ class PeopleMixin:
                 self._face_running = False
 
     def _faces_for(self, eng, pid, path):
+        if not os.path.exists(path):
+            return  # on a drive that isn't plugged in: looked at once it's back
         try:
             (W, H), found = eng.analyze(path)
         except Exception:

@@ -29,7 +29,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 from cloud import AuthLost, CloudError, Drive
-from library import Library
+from library import Library, drive_present
 from phone_usb import UsbImport
 from video import Playback
 
@@ -62,6 +62,24 @@ def migrate_from_photodrop():
             shutil.move(str(old), str(new))
         except OSError:
             shutil.copytree(old, new, dirs_exist_ok=True)
+
+
+def default_save_dir() -> Path:
+    return Path.home() / "Pictures" / "Erabox"
+
+
+def check_writable(folder: str):
+    """Raises ValueError with a plain message when new photos can't be saved in folder."""
+    if not drive_present(folder):
+        raise ValueError(f"The drive for {folder} isn't connected. Plug it in and try again.")
+    try:
+        os.makedirs(folder, exist_ok=True)
+        probe = os.path.join(folder, f".erabox-{secrets.token_hex(4)}.tmp")
+        with open(probe, "wb") as f:
+            f.write(b"ok")
+        os.remove(probe)
+    except OSError as e:
+        raise ValueError(f"Erabox can't save photos in {folder}: {e.strerror or e}") from e
 
 
 def settings_file() -> Path:
@@ -167,8 +185,9 @@ h1{font-size:22px}p{color:#9aa0a8;line-height:1.5}b{color:%s}</style></head>
 # Phone receive server (on the Wi-Fi network, token-protected)
 # --------------------------------------------------------------------------- #
 class PhoneServer:
-    def __init__(self, save_dir, token, port, on_saved):
-        self.save_dir = Path(save_dir)
+    def __init__(self, save_dir, token, port, on_saved, on_folder=lambda p: None):
+        self.wanted_dir = Path(save_dir)  # where the person chose to save (may be an external drive)
+        self.on_folder = on_folder  # makes sure a save folder is in the library
         self.token = token
         self.port = port
         self.on_saved = on_saved
@@ -193,6 +212,27 @@ class PhoneServer:
 
     def url(self, ip):
         return f"http://{ip}:{self.port}/{self.token}"
+
+    @property
+    def offline(self):
+        """True while the chosen save folder's drive (e.g. an external drive) is unplugged."""
+        return not drive_present(self.wanted_dir)
+
+    @property
+    def save_dir(self) -> Path:
+        """Where new photos go right now: the chosen folder, or Pictures\\Erabox on this PC while
+        the chosen folder's drive is unplugged, so nothing is lost. Switches back by itself."""
+        folder = default_save_dir() if self.offline else self.wanted_dir
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            folder = default_save_dir()
+            folder.mkdir(parents=True, exist_ok=True)
+        try:
+            self.on_folder(str(folder))
+        except Exception:
+            pass
+        return folder
 
     def store(self, rfile, length, name, mtime_ms):
         folder = self.save_dir
@@ -317,7 +357,7 @@ class AppServer:
 
     def persist(self):
         self.settings.update(token=self.phone.token, port=self.phone.port,
-                             save_dir=str(self.phone.save_dir))
+                             save_dir=str(self.phone.wanted_dir))
         save_settings(self.settings)
 
     # ---- API implementations -------------------------------------------
@@ -326,9 +366,10 @@ class AppServer:
         ips = all_ips()
         if ip not in ips:
             ip = ips[0]
+        save_dir = self.phone.save_dir
         try:
-            du = shutil.disk_usage(self.phone.save_dir)
-            disk = {"label": os.path.splitdrive(str(self.phone.save_dir))[0] or "Disk",
+            du = shutil.disk_usage(save_dir)
+            disk = {"label": os.path.splitdrive(str(save_dir))[0] or "Disk",
                     "total": du.total, "free": du.free}
         except OSError:
             disk = None
@@ -345,8 +386,33 @@ class AppServer:
             "folders": self.lib.folders(),
             "usb": self.usb.public() if self.usb else None,
             "phone": {**self.phone.state, "url": self.phone.url(ip), "ip": ip, "ips": ips,
-                      "save_dir": str(self.phone.save_dir)},
+                      "save_dir": str(save_dir), "save_wanted": str(self.phone.wanted_dir),
+                      "save_offline": save_dir != self.phone.wanted_dir,
+                      "save_choices": self.save_choices(),
+                      "ask_save_dir": not self.settings.get("save_asked")},
         }
+
+    def save_choices(self):
+        """Folders to offer when choosing where photos go: the current one, ones used before
+        (other drives, external drives) and Pictures\\Erabox, with free space on each drive."""
+        out, seen = [], set()
+        for p in [str(self.phone.wanted_dir), *self.settings.get("save_dirs", []), str(default_save_dir())]:
+            key = os.path.normcase(os.path.normpath(p))
+            if key in seen:
+                continue
+            seen.add(key)
+            online, free = drive_present(p), None
+            if online:
+                q = p
+                while not os.path.isdir(q) and os.path.dirname(q) != q:
+                    q = os.path.dirname(q)  # the folder may not exist yet: ask its drive
+                try:
+                    free = shutil.disk_usage(q).free
+                except OSError:
+                    pass
+            out.append({"path": p, "online": online, "free": free,
+                        "drive": os.path.splitdrive(p)[0] or None})
+        return out
 
     def qr(self, text):
         try:
@@ -385,6 +451,7 @@ class AppServer:
         if path == "stats":
             st = self.lib.stats()
             st["disks"] = self.lib.disks([str(self.phone.save_dir)])
+            st["save_dir"] = str(self.phone.wanted_dir)
             st["drive_quota"] = self.drive.status()["quota"]
             return st
         if method != "POST":
@@ -524,12 +591,16 @@ class AppServer:
             return {"ok": True}
         if path == "phone/savedir":
             p = os.path.normpath(os.path.abspath(body["path"]))
-            os.makedirs(p, exist_ok=True)
-            self.phone.save_dir = Path(p)
+            check_writable(p)
+            self.phone.wanted_dir = Path(p)
+            self.settings["save_asked"] = True
+            recent = [d for d in self.settings.get("save_dirs", [])
+                      if os.path.normcase(d) != os.path.normcase(p)]
+            self.settings["save_dirs"] = [p, *recent][:6]
             if L.folder_for(os.path.join(p, "x")) is None:
                 L.add_folder(p)
             self.persist()
-            return {"ok": True}
+            return {"ok": True, "path": p}
         raise KeyError(path)
 
 
@@ -769,19 +840,25 @@ def main():
             threading.Thread(target=serve_instance, args=(inst,), daemon=True).start()
 
     migrate_from_photodrop()
+    first_run = not settings_file().exists()
     settings = load_settings()
+    if not first_run:
+        settings.setdefault("save_asked", True)  # people updating from older versions aren't asked again
     settings.setdefault("theme", "dark")
     lib = Library(data_dir())
     lib.faces_enabled = settings.get("people", True)
-    save_dir = settings.get("save_dir") or str(Path.home() / "Pictures" / "Erabox")
-    os.makedirs(save_dir, exist_ok=True)
-    if lib.folder_for(os.path.join(save_dir, "x")) is None:
-        lib.add_folder(save_dir)
-    else:
-        lib.scan_async()
+    def ensure_folder(p):
+        if lib.folder_for(os.path.join(p, "x")) is None:
+            lib.add_folder(p)
 
-    phone = PhoneServer(save_dir, settings.get("token") or secrets.token_urlsafe(6),
-                        settings.get("port", LAN_PORT), lambda p: lib.add_file(p, "phone"))
+    # The save folder can be on another drive or an external drive. If that drive is unplugged,
+    # PhoneServer.save_dir uses Pictures\Erabox until it's back, instead of failing to start.
+    phone = PhoneServer(settings.get("save_dir") or str(default_save_dir()),
+                        settings.get("token") or secrets.token_urlsafe(6),
+                        settings.get("port", LAN_PORT), lambda p: lib.add_file(p, "phone"), ensure_folder)
+    phone.save_dir  # creates the folder and adds it to the library if needed
+    lib.scan_async()
+    lib.watch_folders_async()
     phone.start()
     drive = Drive(lib, data_dir(), settings, lambda: save_settings(settings))
     lib.on_new = drive.on_new
