@@ -106,6 +106,22 @@ function closeModal(result) {
 }
 $('#modal').addEventListener('mousedown', e => { if (e.target.id === 'modal') closeModal(null); });
 
+// Show in folder. When the file isn't there (its external drive is unplugged, or it was moved
+// outside Erabox), say where it should be instead of opening some other folder.
+async function revealFile(id) {
+  const r = await api('reveal', { id });
+  if (!r.missing) return;
+  const off = !r.drive_connected;
+  const c = openModal(`<h2>${off ? (r.drive ? `Drive ${esc(r.drive)} isn't connected` : "This drive isn't connected") : "This file isn't where it was"}</h2>
+    <p class="muted">${off
+      ? `This photo is on ${r.drive ? `drive <b>${esc(r.drive)}</b>` : 'a drive'}, which isn't plugged in right now. Plug the drive in, then try again.`
+      : 'Erabox can\'t find this file anymore. It may have been moved, renamed or deleted outside Erabox. If you moved it, add its new folder with <b>+</b> next to Folders.'}</p>
+    <label class="field"><span>Location</span><input readonly value="${esc(r.path)}"></label>
+    <div class="mbtns"><button data-r="copy">Copy location</button><button class="primary" data-r="ok">OK</button></div>`);
+  c.querySelector('[data-r="ok"]').onclick = () => closeModal();
+  c.querySelector('[data-r="copy"]').onclick = () => { navigator.clipboard?.writeText(r.path); toast('Location copied'); };
+  c.querySelector('[data-r="ok"]').focus();
+}
 function confirmBox(title, html, ok = 'OK', danger = false) {
   return new Promise(res => {
     const c = openModal(`<h2>${esc(title)}</h2><p>${html}</p><div class="mbtns"><button data-r="0">Cancel</button><button class="primary" data-r="1" ${danger ? 'style="background:var(--danger);border-color:var(--danger)"' : ''}>${esc(ok)}</button></div>`);
@@ -879,7 +895,7 @@ const vActions = {
     const p = $('#vPanel'); p.hidden = !p.hidden;
     if (!p.hidden) loadInfo(S.items[S.vIdx]);
   },
-  reveal() { const it = S.items[S.vIdx]; if (it) api('reveal', { id: it.id }); },
+  reveal() { const it = S.items[S.vIdx]; if (it) revealFile(it.id); },
 };
 
 /* ---------------- receive from phone ---------------- */
@@ -1395,7 +1411,7 @@ function openMenu(x, y, ids, i) {
         if (!S.status.drive.connected) { go('drive'); toast('Connect Google Drive first.'); return; }
         await api('drive/upload', { ids }); toast(`Uploading ${plural(ids.length, 'photo')} to My Drive › Erabox`);
       }
-      else if (act === 'reveal') { await api('reveal', { id: ids[0] }); return; }
+      else if (act === 'reveal') { await revealFile(ids[0]); return; }
       else if (act === 'organize') { await organizeIds(ids); return; }
       else if (act === 'trash') { if (!await trashIds(ids)) return; clearSel(); }
       await poll1();

@@ -34,7 +34,7 @@ from phone_usb import UsbImport
 from video import Playback
 
 APP_NAME = "Erabox"
-APP_VERSION = "2.6.3"
+APP_VERSION = "2.6.4"
 LAN_PORT = 8765
 CHUNK = 1024 * 1024
 
@@ -518,9 +518,15 @@ class AppServer:
             return {"ok": True}
         if path == "reveal":
             p, _, _ = L.path_of(int(body["id"]))
-            if p:
-                show_in_folder(p)
-            return {"ok": bool(p)}
+            if not p:
+                return {"ok": False}
+            if not os.path.exists(p):
+                # Windows Explorer opens Documents for a path that isn't there, so say where it was
+                # instead: usually an external drive that's unplugged.
+                return {"ok": False, "missing": True, "path": p,
+                        "drive": os.path.splitdrive(p)[0] or None, "drive_connected": drive_present(p)}
+            show_in_folder(p)
+            return {"ok": True}
         if path == "settings/theme":
             theme = body.get("theme")
             if theme not in ("dark", "light", "purple", "blue", "yellow"):
