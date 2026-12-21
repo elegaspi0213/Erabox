@@ -1,7 +1,10 @@
 # Connecting Erabox to Google Drive
 
+> **Using the official installer from [erabox.app](https://www.erabox.app)?** You don't need this page.
+> Click **Google Drive** in Erabox and sign in. This page is only for people who build Erabox themselves.
+
 Google requires every app that uploads to Drive to have its own **OAuth client** (a "sign-in key").
-You make it once. It's free and takes about 5 minutes.
+A build from source doesn't include Erabox's key, so you make your own once. It's free and takes about 5 minutes.
 
 ## 1. Create the key (Google Cloud Console)
 1. Go to **console.cloud.google.com/projectcreate** and create a project named `Erabox`.
