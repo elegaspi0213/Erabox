@@ -212,6 +212,7 @@ async function poll() {
     const first = !S.status;
     S.status = st;
     if (first) applyTheme(st.theme, false);
+    askSaveDir();
     renderNav(); renderIndexing(); renderStorageCard(); renderUsbChip();
     if (S.recv) drawReceive();
     if (S.usb) drawUsb();
@@ -549,6 +550,43 @@ function changeSaveDir() {
     if (S.view === 'storage') { S.stats = await api('stats'); renderPage(); }
   });
 }
+// "Save to" picker for each import: the current folder, folders used before (other drives,
+// external drives), Pictures\Erabox, or any other folder.
+function fillSaveSelect(sel) {
+  if (!sel || document.activeElement === sel) return;
+  const p = S.status.phone;
+  const opts = (p.save_choices || []).map(c => `<option value="${esc(c.path)}"${c.path === p.save_wanted ? ' selected' : ''}${c.online ? '' : ' disabled'}>${esc(c.path)}  ·  ${c.online ? (c.free != null ? fmtSize(c.free) + ' free' : '') : 'not connected'}</option>`).join('')
+    + '<option value="__pick">Another folder or drive…</option>';
+  if (sel.dataset.sig !== opts) { sel.innerHTML = opts; sel.dataset.sig = opts; }
+  sel.onchange = () => safe(async () => {
+    const v = sel.value;
+    sel.dataset.sig = '';
+    sel.blur();
+    if (v === '__pick') await changeSaveDir();
+    else { await api('phone/savedir', { path: v }); await poll1(); toast(`Saving to ${v}`); }
+    fillSaveSelect(sel);
+  });
+}
+// First time Erabox opens: ask where photos from the phone should go.
+let askedSaveDir = false;
+function askSaveDir() {
+  const p = S.status.phone;
+  if (askedSaveDir || !p.ask_save_dir || !$('#modal').hidden) return;
+  askedSaveDir = true;
+  const here = (p.save_choices || []).find(c => c.path === p.save_wanted);
+  const c = openModal(`<h2>Where should Erabox save your photos?</h2>
+    <p class="muted">Photos you move off your phone (over Wi-Fi or with a cable) are saved in this folder. You can pick another drive or an external drive, and you can change it every time you import.</p>
+    <div class="savepick">
+      <button class="savech" data-sp="here">${I.disk}<span><b>This PC</b><small>${esc(p.save_wanted)}${here?.free != null ? ` · ${fmtSize(here.free)} free` : ''}</small></span></button>
+      <button class="savech" data-sp="pick">${I.folder}<span><b>Choose a folder</b><small>Another drive or an external hard drive</small></span></button>
+    </div>`);
+  c.querySelector('[data-sp="here"]').onclick = () => safe(async () => { await api('phone/savedir', { path: p.save_wanted }); closeModal(); await poll1(); });
+  c.querySelector('[data-sp="pick"]').onclick = () => safe(async () => {
+    const f = await pickFolderPath('Save photos to'); if (!f) return;
+    const r = await api('phone/savedir', { path: f }); closeModal(); await poll1();
+    toast(`Photos will be saved to ${r.path || f}`);
+  });
+}
 function saveOfflineNote() {
   const p = S.status.phone;
   return p.save_offline ? `<div class="note">${I.warn}<span><b>${esc(p.save_wanted)}</b> isn't connected right now, so new photos go to <b>${esc(p.save_dir)}</b> on this PC. Plug the drive back in and Erabox switches back by itself.</span></div>` : '';
@@ -855,7 +893,7 @@ function openReceive() {
     <div class="usbcta">${I.phone}<span><b>Moving hundreds of photos?</b> Use a USB cable instead. It's faster and needs no free space on the phone.</span><button class="primary" id="rUsb">Use a cable</button></div>
     <div class="urlrow"><input id="rUrl" readonly><button id="rCopy">Copy</button></div>
     <div class="rrow">Network <select id="rIp"></select><button class="ghost" id="rNew" title="Make a new link; the old one stops working">New link</button></div>
-    <div class="rrow">Saving to <code id="rDir"></code><button class="ghost" id="rDir2">Change</button></div>
+    <label class="rrow saverow">Save to <select id="rDir"></select></label>
     <div id="rOff"></div>
     <div id="rState" class="rstate"></div>
     <div class="small">Phone not connecting? Make sure Windows treats your Wi-Fi as a <b>Private</b> network, and that Erabox is allowed through the firewall.</div>
@@ -866,7 +904,6 @@ function openReceive() {
   $('#rCopy').onclick = () => { navigator.clipboard?.writeText($('#rUrl').value); toast('Link copied'); };
   $('#rIp').onchange = e => safe(async () => { await api('phone/ip', { ip: e.target.value }); await poll1(); drawReceive(); });
   $('#rNew').onclick = () => safe(async () => { await api('phone/newlink', {}); await poll1(); drawReceive(); toast('New link made. Scan the new code.'); });
-  $('#rDir2').onclick = () => changeSaveDir().then(drawReceive);
   drawReceive();
 }
 async function drawReceive() {
@@ -879,7 +916,7 @@ async function drawReceive() {
     const r = await api('qr?text=' + encodeURIComponent(p.url)).catch(() => ({}));
     drawQR($('#qr'), r.matrix);
   }
-  $('#rDir').textContent = p.save_dir;
+  fillSaveSelect($('#rDir'));
   $('#rOff').innerHTML = saveOfflineNote();
   const st = $('#rState'), got = p.received - R.base;
   if (p.error && got <= 0) { st.className = 'rstate bad'; st.textContent = 'Problem: ' + p.error; }
@@ -889,9 +926,8 @@ async function drawReceive() {
 }
 /* ---------------- import over USB cable ---------------- */
 function openUsb() {
-  openModal(`<h2>Import from your phone with a USB cable</h2><div class="rrow">Saving to <code id="uDir"></code><button class="ghost" id="uDir2">Change</button></div><div id="uOff"></div><div id="usbBody"></div><div class="mbtns" id="usbBtns"></div>`, 'wide');
+  openModal(`<h2>Import from your phone with a USB cable</h2><div id="usbBody"></div><label class="rrow saverow" id="uSaveRow">Save to <select id="uDir"></select></label><div id="uOff"></div><div class="mbtns" id="usbBtns"></div>`, 'wide');
   S.usb = { sel: null, open: new Set(), drawn: '' };
-  $('#uDir2').onclick = () => changeSaveDir().then(() => drawUsb());
   renderUsbChip();
   drawUsb();
 }
@@ -903,8 +939,10 @@ function usbPickSummary(groups) {
 }
 function drawUsb(force) {
   const U = S.usb, body = $('#usbBody'); if (!U || !body) return;
-  $('#uDir').textContent = S.status.phone.save_dir;
-  $('#uOff').innerHTML = saveOfflineNote();
+  const copying = S.status.usb?.stage === 'copying';
+  $('#uSaveRow').hidden = copying;
+  fillSaveSelect($('#uDir'));
+  $('#uOff').innerHTML = copying ? '' : saveOfflineNote();
   const st = S.status.usb || { stage: 'idle' };
   const btns = $('#usbBtns');
   const sig = st.stage + (st.stage === 'ready' ? st.total : '');

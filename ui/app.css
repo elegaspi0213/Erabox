@@ -195,6 +195,12 @@ main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .rrow { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; color: var(--muted); font-size: 13px; }
 .rrow code { flex: 1; min-width: 0; }
 .rrow button { padding: 4px 9px; font-size: 12.5px; }
+.saverow select { flex: 1; min-width: 0; max-width: 100%; }
+.savepick { display: grid; gap: 10px; margin-top: 14px; }
+.savech { display: flex; gap: 12px; align-items: center; text-align: left; padding: 14px 16px; }
+.savech span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.savech small { color: var(--muted); overflow-wrap: anywhere; }
+.savech svg { flex: none; width: 22px; height: 22px; }
 .rstate { margin-top: 12px; padding: 10px 12px; border-radius: 9px; background: var(--panel2); color: var(--muted); display: flex; align-items: center; gap: 8px; }
 .rstate.ok { background: color-mix(in srgb, var(--ok) 12%, transparent); color: var(--ok); }
 .rstate.bad { background: color-mix(in srgb, var(--danger) 12%, transparent); color: var(--danger); }

@@ -387,8 +387,32 @@ class AppServer:
             "usb": self.usb.public() if self.usb else None,
             "phone": {**self.phone.state, "url": self.phone.url(ip), "ip": ip, "ips": ips,
                       "save_dir": str(save_dir), "save_wanted": str(self.phone.wanted_dir),
-                      "save_offline": save_dir != self.phone.wanted_dir},
+                      "save_offline": save_dir != self.phone.wanted_dir,
+                      "save_choices": self.save_choices(),
+                      "ask_save_dir": not self.settings.get("save_asked")},
         }
+
+    def save_choices(self):
+        """Folders to offer when choosing where photos go: the current one, ones used before
+        (other drives, external drives) and Pictures\\Erabox, with free space on each drive."""
+        out, seen = [], set()
+        for p in [str(self.phone.wanted_dir), *self.settings.get("save_dirs", []), str(default_save_dir())]:
+            key = os.path.normcase(os.path.normpath(p))
+            if key in seen:
+                continue
+            seen.add(key)
+            online, free = drive_present(p), None
+            if online:
+                q = p
+                while not os.path.isdir(q) and os.path.dirname(q) != q:
+                    q = os.path.dirname(q)  # the folder may not exist yet: ask its drive
+                try:
+                    free = shutil.disk_usage(q).free
+                except OSError:
+                    pass
+            out.append({"path": p, "online": online, "free": free,
+                        "drive": os.path.splitdrive(p)[0] or None})
+        return out
 
     def qr(self, text):
         try:
@@ -569,6 +593,10 @@ class AppServer:
             p = os.path.normpath(os.path.abspath(body["path"]))
             check_writable(p)
             self.phone.wanted_dir = Path(p)
+            self.settings["save_asked"] = True
+            recent = [d for d in self.settings.get("save_dirs", [])
+                      if os.path.normcase(d) != os.path.normcase(p)]
+            self.settings["save_dirs"] = [p, *recent][:6]
             if L.folder_for(os.path.join(p, "x")) is None:
                 L.add_folder(p)
             self.persist()
@@ -812,7 +840,10 @@ def main():
             threading.Thread(target=serve_instance, args=(inst,), daemon=True).start()
 
     migrate_from_photodrop()
+    first_run = not settings_file().exists()
     settings = load_settings()
+    if not first_run:
+        settings.setdefault("save_asked", True)  # people updating from older versions aren't asked again
     settings.setdefault("theme", "dark")
     lib = Library(data_dir())
     lib.faces_enabled = settings.get("people", True)
