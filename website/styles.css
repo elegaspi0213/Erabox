@@ -404,3 +404,10 @@ html.lb-lock{overflow:hidden}
 .steps.playing .step:not(.active) .gridmini i{animation:none;opacity:.15}
 @media (prefers-reduced-motion:reduce){.pt,.pp,.pf::after,.ps-private{transition:none}}
 .step{padding-bottom:36px}
+
+/* GitHub link in the top bar */
+.gh-link{display:inline-flex;align-items:center;gap:7px;text-decoration:none;color:var(--muted);font-size:15px;font-weight:500;padding:8px 10px;border-radius:11px;transition:color .2s,background .2s}
+.gh-link:hover{color:var(--text);background:rgba(255,255,255,.08)}
+.links + .gh-link{margin-left:-8px}
+@media (max-width:980px){.nav .gh-link{margin-left:auto}.nav .gh-link + .btn-sm{margin-left:0}}
+@media (max-width:640px){.gh-link span{display:none}}
