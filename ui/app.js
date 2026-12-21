@@ -106,6 +106,22 @@ function closeModal(result) {
 }
 $('#modal').addEventListener('mousedown', e => { if (e.target.id === 'modal') closeModal(null); });
 
+// Show in folder. When the file isn't there (its external drive is unplugged, or it was moved
+// outside Erabox), say where it should be instead of opening some other folder.
+async function revealFile(id) { revealResult(await api('reveal', { id })); }
+function revealResult(r) {
+  if (!r.missing) return;
+  const off = !r.drive_connected;
+  const c = openModal(`<h2>${off ? (r.drive ? `Drive ${esc(r.drive)} isn't connected` : "This drive isn't connected") : `This ${r.what === 'folder' ? 'folder' : 'file'} isn't where it was`}</h2>
+    <p class="muted">${off
+      ? `This ${r.what || 'photo'} is on ${r.drive ? `drive <b>${esc(r.drive)}</b>` : 'a drive'}, which isn't plugged in right now. Plug the drive in, then try again.`
+      : `Erabox can't find this ${r.what === 'folder' ? 'folder' : 'file'} anymore. It may have been moved, renamed or deleted outside Erabox. If you moved it, add its new folder with <b>+</b> next to Folders.`}</p>
+    <label class="field"><span>Location</span><input readonly value="${esc(r.path)}"></label>
+    <div class="mbtns"><button data-r="copy">Copy location</button><button class="primary" data-r="ok">OK</button></div>`);
+  c.querySelector('[data-r="ok"]').onclick = () => closeModal();
+  c.querySelector('[data-r="copy"]').onclick = () => { navigator.clipboard?.writeText(r.path); toast('Location copied'); };
+  c.querySelector('[data-r="ok"]').focus();
+}
 function confirmBox(title, html, ok = 'OK', danger = false) {
   return new Promise(res => {
     const c = openModal(`<h2>${esc(title)}</h2><p>${html}</p><div class="mbtns"><button data-r="0">Cancel</button><button class="primary" data-r="1" ${danger ? 'style="background:var(--danger);border-color:var(--danger)"' : ''}>${esc(ok)}</button></div>`);
@@ -190,8 +206,22 @@ function renderStorageCard() {
     <div class="meter sm"><i style="width:${usedPct.toFixed(1)}%" class="${low ? 'low' : ''}"></i></div>
     <div class="sc-bot">Library ${fmtSize(st.counts.bytes)} · ${st.counts.all.toLocaleString()} items</div>`;
 }
+let moveWasRunning = false;
 function renderIndexing() {
-  const p = S.status.indexing, el = $('#indexing');
+  const mv = S.status.move || {}, el = $('#indexing');
+  if (mv.running) {
+    moveWasRunning = true; el.hidden = false;
+    const pct = mv.total_bytes ? mv.bytes / mv.total_bytes * 100 : (mv.total ? mv.done / mv.total * 100 : 0);
+    el.innerHTML = `Moving ${esc(mv.src.split(/[\\/]/).pop())} · ${mv.done.toLocaleString()} / ${mv.total.toLocaleString()} files (${fmtSize(mv.bytes)} of ${fmtSize(mv.total_bytes)})<div class="bar"><i style="width:${pct.toFixed(1)}%"></i></div>`;
+    return;
+  }
+  if (moveWasRunning && mv.finished) {
+    moveWasRunning = false;
+    if (mv.errors?.length) toast(`Moved to ${mv.target}, but ${plural(mv.errors.length, 'file')} couldn't move (they stay in the old folder): ${mv.errors[0]}`, true);
+    else toast(`Moved to ${mv.target}`);
+    refreshAll();
+  }
+  const p = S.status.indexing;
   if (!p.total) { el.hidden = true; return; }
   el.hidden = false;
   el.innerHTML = `Indexing ${p.done.toLocaleString()} / ${p.total.toLocaleString()}…<div class="bar"><i style="width:${(p.done / p.total * 100).toFixed(1)}%"></i></div>`;
@@ -879,7 +909,7 @@ const vActions = {
     const p = $('#vPanel'); p.hidden = !p.hidden;
     if (!p.hidden) loadInfo(S.items[S.vIdx]);
   },
-  reveal() { const it = S.items[S.vIdx]; if (it) api('reveal', { id: it.id }); },
+  reveal() { const it = S.items[S.vIdx]; if (it) revealFile(it.id); },
 };
 
 /* ---------------- receive from phone ---------------- */
@@ -1333,6 +1363,51 @@ async function dropPhotos(t, ids) {
   refreshAll();
 }
 
+// Right-click on a folder in the sidebar: open it, move it (e.g. to an external drive), remove it.
+$('#nav').addEventListener('contextmenu', e => {
+  const b = e.target.closest('.nav[data-view^="folder:"]'); if (!b) return;
+  e.preventDefault(); closeMenu();
+  const f = S.status.folders.find(x => 'folder:' + x.id === b.dataset.view); if (!f) return;
+  const m = document.createElement('div');
+  m.id = 'ctxmenu';
+  m.innerHTML = `<div class="cm-head">${esc(f.name)}</div>
+    <button data-fm="open">${I.images}Open in Erabox</button>
+    <button data-fm="reveal">${I.folder}Show in File Explorer</button>
+    <button data-fm="move" ${f.online && !S.status.move?.running ? '' : 'disabled'}>${I.copy}Move to another location…</button>
+    <button data-fm="rescan" ${f.online ? '' : 'disabled'}>${I.refresh}Rescan</button>
+    <div class="cm-sep"></div>
+    <button data-fm="remove">${I.minus}Remove from Erabox</button>`;
+  document.body.appendChild(m);
+  DND.menuAt = Date.now();
+  const r = m.getBoundingClientRect();
+  m.style.left = Math.min(e.clientX, innerWidth - r.width - 8) + 'px';
+  m.style.top = Math.min(e.clientY, innerHeight - r.height - 8) + 'px';
+  m.addEventListener('click', ev => {
+    const x = ev.target.closest('[data-fm]'); if (!x || x.disabled) return;
+    closeMenu();
+    safe(async () => {
+      const act = x.dataset.fm;
+      if (act === 'open') return go('folder:' + f.id);
+      if (act === 'reveal') return revealResult({ ...await api('folders/reveal', { id: f.id }), what: 'folder' });
+      if (act === 'rescan') { await api('rescan', {}); return toast('Rescanning…'); }
+      if (act === 'move') return moveFolder(f);
+      if (act === 'remove') {
+        if (!await confirmBox('Remove folder from Erabox?', `“${esc(f.name)}” will no longer show in Erabox. <b>The files stay where they are.</b>`, 'Remove')) return;
+        await api('folders/remove', { id: f.id }); toast('Folder removed from Erabox'); await poll1();
+        if (S.view === 'folder:' + f.id) go('all');
+      }
+    });
+  });
+});
+async function moveFolder(f) {
+  const ok = await confirmBox(`Move “${f.name}”`, `Erabox moves the whole folder and everything in it to the place you pick next, for example an external drive. Albums, favorites and people stay as they are.<br><br><span class="muted">Now at: ${esc(f.path)}</span>`, 'Choose where…');
+  if (!ok) return;
+  const dest = await pickFolderPath(`Move “${f.name}” into…`); if (!dest) return;
+  const r = await api('folders/move', { id: f.id, dest });
+  toast(`Moving ${plural(r.files, 'file')} (${fmtSize(r.bytes)}) to ${r.target}…`);
+  await poll1();
+}
+
 // Right-click menu
 function closeMenu() {
   $('#ctxmenu')?.remove();
@@ -1395,7 +1470,7 @@ function openMenu(x, y, ids, i) {
         if (!S.status.drive.connected) { go('drive'); toast('Connect Google Drive first.'); return; }
         await api('drive/upload', { ids }); toast(`Uploading ${plural(ids.length, 'photo')} to My Drive › Erabox`);
       }
-      else if (act === 'reveal') { await api('reveal', { id: ids[0] }); return; }
+      else if (act === 'reveal') { await revealFile(ids[0]); return; }
       else if (act === 'organize') { await organizeIds(ids); return; }
       else if (act === 'trash') { if (!await trashIds(ids)) return; clearSel(); }
       await poll1();

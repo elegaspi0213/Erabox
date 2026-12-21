@@ -34,7 +34,7 @@ from phone_usb import UsbImport
 from video import Playback
 
 APP_NAME = "Erabox"
-APP_VERSION = "2.6.3"
+APP_VERSION = "2.6.4"
 LAN_PORT = 8765
 CHUNK = 1024 * 1024
 
@@ -142,6 +142,15 @@ def show_in_folder(path: str):
         subprocess.Popen(["open", "-R", path])
     else:
         subprocess.Popen(["xdg-open", os.path.dirname(path)])
+
+
+def open_folder(path: str):
+    if sys.platform == "win32":
+        os.startfile(os.path.normpath(path))  # noqa: S606 - a folder from the library
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", path])
+    else:
+        subprocess.Popen(["xdg-open", path])
 
 
 def pick_folder():
@@ -384,6 +393,7 @@ class AppServer:
             "albums": self.lib.albums(),
             "people": self.lib.people_status(),
             "folders": self.lib.folders(),
+            "move": self.lib.move_progress,
             "usb": self.usb.public() if self.usb else None,
             "phone": {**self.phone.state, "url": self.phone.url(ip), "ip": ip, "ips": ips,
                       "save_dir": str(save_dir), "save_wanted": str(self.phone.wanted_dir),
@@ -510,6 +520,28 @@ class AppServer:
             return {"path": p, "native": WINDOW is not None}
         if path == "folders/add":
             return L.add_folder(body["path"])
+        if path == "folders/reveal":
+            p = L.open_folder_path(int(body["id"]))
+            if not p:
+                return {"ok": False}
+            if not os.path.isdir(p):
+                return {"ok": False, "missing": True, "path": p,
+                        "drive": os.path.splitdrive(p)[0] or None, "drive_connected": drive_present(p)}
+            open_folder(p)
+            return {"ok": True}
+        if path == "folders/move":
+            fid = int(body["id"])
+            src = L.open_folder_path(fid)
+            r = L.move_folder_async(fid, body["dest"])
+            # Photos from the phone were going into this folder: follow it to its new place.
+            w = str(self.phone.wanted_dir)
+            if src and (os.path.normcase(w) + os.sep).startswith(os.path.normcase(src) + os.sep):
+                self.phone.wanted_dir = Path(r["target"] + w[len(src):])
+                self.settings["save_dirs"] = [str(self.phone.wanted_dir)] + [
+                    d for d in self.settings.get("save_dirs", [])
+                    if not (os.path.normcase(d) + os.sep).startswith(os.path.normcase(src) + os.sep)]
+                self.persist()
+            return r
         if path == "folders/remove":
             L.remove_folder(int(body["id"]))
             return {"ok": True}
@@ -518,9 +550,15 @@ class AppServer:
             return {"ok": True}
         if path == "reveal":
             p, _, _ = L.path_of(int(body["id"]))
-            if p:
-                show_in_folder(p)
-            return {"ok": bool(p)}
+            if not p:
+                return {"ok": False}
+            if not os.path.exists(p):
+                # Windows Explorer opens Documents for a path that isn't there, so say where it was
+                # instead: usually an external drive that's unplugged.
+                return {"ok": False, "missing": True, "path": p,
+                        "drive": os.path.splitdrive(p)[0] or None, "drive_connected": drive_present(p)}
+            show_in_folder(p)
+            return {"ok": True}
         if path == "settings/theme":
             theme = body.get("theme")
             if theme not in ("dark", "light", "purple", "blue", "yellow"):

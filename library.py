@@ -190,6 +190,7 @@ class Library(PeopleMixin):
         self._vthumb_failed = set()
         self._cache_size = (0, 0)
         self._dupes = None
+        self.move_progress = {}
 
     # ------------------------------------------------------------------ db
     def _schema(self):
@@ -252,6 +253,132 @@ class Library(PeopleMixin):
         self.x("DELETE FROM folders WHERE id=?", (fid,))
         self._drop_cache(ids)
         self.bump()
+
+    def open_folder_path(self, fid):
+        r = self.one("SELECT path FROM folders WHERE id=?", (fid,))
+        return r["path"] if r else None
+
+    def move_folder_async(self, fid: int, dest_parent: str) -> dict:
+        """Moves a library folder (and everything in it) into dest_parent, e.g. onto an external
+        drive. Albums, favorites, people and backup state stay, because the photos keep their ids.
+        Checks everything first and raises ValueError with a plain message; then moves in the background."""
+        r = self.one("SELECT path FROM folders WHERE id=?", (fid,))
+        if not r:
+            raise ValueError("That folder isn't in Erabox anymore.")
+        src = os.path.normpath(r["path"])
+        if not os.path.isdir(src):
+            raise ValueError(f"{src} isn't connected or no longer exists.")
+        name = os.path.basename(src)
+        if not name:
+            raise ValueError(f"{src} is a whole drive. Pick a folder on it instead.")
+        dest_parent = os.path.normpath(os.path.abspath(dest_parent))
+        if not os.path.isdir(dest_parent):
+            raise ValueError(f"{dest_parent} isn't connected or doesn't exist.")
+        target = os.path.join(dest_parent, name)
+        nc = os.path.normcase
+        if nc(target) == nc(src):
+            raise ValueError("The folder is already there.")
+        if nc(dest_parent + os.sep).startswith(nc(src + os.sep)):
+            raise ValueError("You can't move a folder into itself.")
+        if os.path.exists(target):
+            raise ValueError(f"{target} already exists. Pick another place, or rename one of them first.")
+        for o in self.q("SELECT path FROM folders WHERE id!=?", (fid,)):
+            op = nc(os.path.normpath(o["path"])) + os.sep
+            if op.startswith(nc(src) + os.sep) or (nc(src) + os.sep).startswith(op):
+                raise ValueError("This folder is inside another Erabox folder (or holds one). "
+                                 "Move the outer folder instead.")
+        if self.move_progress.get("running"):
+            raise ValueError("Erabox is already moving a folder. Wait for it to finish.")
+        same_drive = False
+        try:
+            same_drive = os.stat(src).st_dev == os.stat(dest_parent).st_dev
+        except OSError:
+            pass
+        files = []
+        for dp, dn, fn in os.walk(src):
+            for f in fn:
+                p = os.path.join(dp, f)
+                try:
+                    files.append((p, os.path.getsize(p)))
+                except OSError:
+                    pass
+        total = sum(sz for _, sz in files)
+        if not same_drive:
+            free = shutil.disk_usage(dest_parent).free
+            if total > free - 200 * 1024 * 1024:
+                raise ValueError(f"Not enough free space there: the folder needs {total / 1e9:.1f} GB "
+                                 f"and only {free / 1e9:.1f} GB is free.")
+        self.move_progress = {"running": True, "fid": fid, "src": src, "target": target,
+                              "done": 0, "total": len(files), "bytes": 0, "total_bytes": total,
+                              "errors": [], "finished": False}
+        threading.Thread(target=self._move_folder, args=(fid, src, target, files, same_drive),
+                         daemon=True, name="move-folder").start()
+        return {"target": target, "files": len(files), "bytes": total}
+
+    def _set_paths(self, fid, old_root, new_root, only=None):
+        """Points photos at their new place after a move. only: the one old path that moved."""
+        rows = self.q("SELECT id, path FROM photos WHERE folder_id=?", (fid,)) if only is None else \
+            self.q("SELECT id, path FROM photos WHERE path=?", (only,))
+        with self.lock:
+            for row in rows:
+                rel = os.path.relpath(row["path"], old_root)
+                self.db.execute("UPDATE photos SET path=? WHERE id=?", (os.path.join(new_root, rel), row["id"]))
+
+    def _move_folder(self, fid, src, target, files, same_drive):
+        try:
+            self._move_folder_locked(fid, src, target, files, same_drive)
+        finally:
+            self.scan_async()  # after the lock is released, so the scan really runs
+
+    def _move_folder_locked(self, fid, src, target, files, same_drive):
+        mp = self.move_progress
+        with self._scan_lock:  # no scan while files are half moved, or it would see them twice
+            try:
+                if same_drive:
+                    try:
+                        os.rename(src, target)  # same drive: instant, nothing is copied
+                        with self.lock:
+                            self.db.execute("UPDATE folders SET path=? WHERE id=?", (target, fid))
+                        self._set_paths(fid, src, target)
+                        mp["done"], mp["bytes"] = mp["total"], mp["total_bytes"]
+                        return
+                    except OSError:
+                        pass  # e.g. a file is open: copy file by file below instead
+                os.makedirs(target, exist_ok=True)
+                with self.lock:
+                    self.db.execute("UPDATE folders SET path=? WHERE id=?", (target, fid))
+                for path, size in files:
+                    dst = os.path.join(target, os.path.relpath(path, src))
+                    try:
+                        os.makedirs(os.path.dirname(dst), exist_ok=True)
+                        shutil.copy2(path, dst)
+                        if os.path.getsize(dst) != size:
+                            raise OSError("the copy came out a different size")
+                        self._set_paths(fid, src, target, only=path)
+                        os.remove(path)  # only once the copy is checked
+                    except OSError as e:
+                        mp["errors"].append(f"{os.path.basename(path)}: {e.strerror or e}")
+                    mp["done"] += 1
+                    mp["bytes"] += size
+                    if mp["done"] % 25 == 0:
+                        self.bump()
+                for dp, dn, fn in os.walk(src, topdown=False):  # remove folders left empty
+                    try:
+                        os.rmdir(dp)
+                    except OSError:
+                        pass
+                if os.path.isdir(src):
+                    # Some files couldn't move: keep showing the old folder too.
+                    self.x("INSERT OR IGNORE INTO folders(path) VALUES(?)", (src,))
+                    with self.lock:
+                        nid = self.db.execute("SELECT id FROM folders WHERE path=?", (src,)).fetchone()[0]
+                        self.db.execute("UPDATE photos SET folder_id=? WHERE folder_id=? AND path LIKE ?",
+                                        (nid, fid, src.rstrip("\\/") + os.sep + "%"))
+            except Exception as e:  # noqa: BLE001
+                mp["errors"].append(str(e))
+            finally:
+                mp["running"], mp["finished"] = False, True
+                self.bump()
 
     def folders(self):
         rows = self.q(
