@@ -13,6 +13,7 @@ import sqlite3
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 
 from PIL import Image, ImageOps
@@ -106,6 +107,36 @@ def drive_present(path) -> bool:
             return False
         p = parent
     return True
+
+
+def _key(path) -> str:
+    """A path in the form used to compare folders: same case rules as the system, no end slash."""
+    return os.path.normcase(str(path)).rstrip("\\/")
+
+
+def _owner(path, roots: dict, skips: set):
+    """Id of the innermost library folder holding path, or None when there is none or when the
+    person chose not to read a subfolder on the way to it. roots: {_key(folder): id}."""
+    d = os.path.dirname(os.path.normcase(str(path)))
+    while True:
+        k = d.rstrip("\\/")
+        if k in roots:
+            return roots[k]
+        if k in skips:
+            return None
+        parent = os.path.dirname(d)
+        if parent == d:
+            return None
+        d = parent
+
+
+def _readable_dir(name: str) -> bool:
+    return not name.startswith((".", "$")) and name != "System Volume Information"
+
+
+# Folders that phones, cameras and Erabox make by themselves: 2024, 2024-05, 2024-05-31, 202405__,
+# 202509_a, DCIM, 100APPLE. Any other name was chosen by a person, so sorting leaves it alone.
+_AUTO_DIR = re.compile(r"(?:19|20)\d\d(?:[-_ ]?\d\d(?:[-_ ]?\d\d)?)?|(?:19|20)\d{4}_[_a-z]*|DCIM|[1-9]\d\d[A-Z0-9_]{5}")
 
 
 def unique_path(folder: Path, name: str) -> Path:
@@ -214,6 +245,9 @@ class Library(PeopleMixin):
                 album_id INTEGER REFERENCES albums(id) ON DELETE CASCADE,
                 photo_id INTEGER REFERENCES photos(id) ON DELETE CASCADE,
                 added REAL, PRIMARY KEY(album_id, photo_id));
+            CREATE TABLE IF NOT EXISTS skip_folders(path TEXT PRIMARY KEY);
+            CREATE TABLE IF NOT EXISTS sort_undo(
+                id INTEGER PRIMARY KEY, src TEXT NOT NULL, dst TEXT NOT NULL, at REAL);
             CREATE TABLE IF NOT EXISTS cloud_folders(path TEXT PRIMARY KEY, drive_id TEXT);
             """
         )
@@ -239,20 +273,137 @@ class Library(PeopleMixin):
         self.version += 1
 
     # ------------------------------------------------------------- folders
-    def add_folder(self, path) -> dict:
+    def add_folder(self, path, skip=None) -> dict:
+        """skip: subfolders not to read (None keeps what was chosen before)."""
         p = os.path.normpath(os.path.abspath(str(path)))
         if not os.path.isdir(p):
             raise ValueError(f"Folder not found: {p}")
-        self.x("INSERT OR IGNORE INTO folders(path) VALUES(?)", (p,))
-        self.bump()
-        self.scan_async()
-        return {"path": p}
+        roots, _ = self._roots()
+        fid = roots.get(_key(p))
+        if fid is None:
+            fid = self.x("INSERT INTO folders(path) VALUES(?)", (p,)).lastrowid
+            self._unskip(lambda k: k == _key(p))
+        if skip is not None:
+            self.choose_subfolders(fid, skip, dry_run=False)  # also scans
+        else:
+            self._reassign()
+            self.bump()
+            self.scan_async()
+        return {"path": p, "id": fid}
 
     def remove_folder(self, fid: int):
+        path = self.open_folder_path(fid)
         ids = [r[0] for r in self.q("SELECT id FROM photos WHERE folder_id=?", (fid,))]
         self.x("DELETE FROM folders WHERE id=?", (fid,))
         self._drop_cache(ids)
+        roots, skips = self._roots()
+        if path and _owner(path, roots, skips) is not None:
+            # It's inside another library folder: without this the next scan would bring it back.
+            self.x("INSERT OR IGNORE INTO skip_folders(path) VALUES(?)", (path,))
+        self._unskip(lambda k: _owner(k, roots, set()) is None)  # choices nothing uses anymore
         self.bump()
+
+    # ---------------------------------------------------- which subfolders to read
+    def _roots(self):
+        """({_key(path): id} of library folders, {_key(path)} of subfolders not to read)."""
+        return ({_key(r["path"]): r["id"] for r in self.q("SELECT id, path FROM folders")},
+                {_key(r["path"]) for r in self.q("SELECT path FROM skip_folders")})
+
+    def _unskip(self, test):
+        for r in self.q("SELECT path FROM skip_folders"):
+            if test(_key(r["path"])):
+                self.x("DELETE FROM skip_folders WHERE path=?", (r["path"],))
+
+    def _reassign(self):
+        """Gives each photo to its innermost library folder. Needed when a folder is added from
+        inside one that was already there: its photos are known, so a scan alone skips them."""
+        roots, skips = self._roots()
+        moves = []
+        for r in self.q("SELECT id, path, folder_id FROM photos"):
+            fid = _owner(r["path"], roots, skips)
+            if fid is not None and fid != r["folder_id"]:
+                moves.append((fid, r["id"]))
+        if moves:
+            with self.lock:
+                self.db.executemany("UPDATE photos SET folder_id=? WHERE id=?", moves)
+
+    def subfolders(self, root, path=None) -> dict:
+        """The folders directly inside path, for the checklist. root doesn't have to be in the
+        library yet. skips: every subfolder of root that is not read now."""
+        root = os.path.normpath(os.path.abspath(str(root)))
+        path = os.path.normpath(os.path.abspath(str(path or root)))
+        if not os.path.isdir(path):
+            raise ValueError(f"{path} isn't connected or no longer exists.")
+        roots, _ = self._roots()
+        counts = {}
+        fid = roots.get(_key(root))
+        base = _key(path) + os.sep
+        if fid is not None:
+            for r in self.q("SELECT path FROM photos"):
+                k = os.path.normcase(r["path"])
+                if k.startswith(base) and os.sep in k[len(base):]:
+                    top = k[len(base):].split(os.sep, 1)[0]
+                    counts[top] = counts.get(top, 0) + 1
+
+        def dirs(p):
+            try:
+                with os.scandir(p) as it:
+                    return [e for e in it if _readable_dir(e.name) and e.is_dir(follow_symlinks=False)]
+            except OSError:
+                return []
+        out = [{"path": e.path, "name": e.name, "more": bool(dirs(e.path)),
+                "own": _key(e.path) in roots,  # in the sidebar by itself
+                "count": counts.get(os.path.normcase(e.name), 0)} for e in dirs(path)]
+        out.sort(key=lambda d: d["name"].lower())
+        others = {k: v for k, v in roots.items() if k != _key(root)}
+        inside = {**others, _key(root): 0}
+        skips = [r["path"] for r in self.q("SELECT path FROM skip_folders")
+                 if _owner(r["path"], inside, set()) == 0]
+        return {"path": path, "root": root, "id": fid, "folders": out, "skips": skips}
+
+    def choose_subfolders(self, fid: int, skip, dry_run=True) -> dict:
+        """Reads everything in a library folder except the subfolders in skip. No file is touched;
+        Erabox only forgets the photos in them. dry_run tells how many that would be."""
+        root = self.open_folder_path(fid)
+        if not root:
+            raise ValueError("That folder isn't in Erabox anymore.")
+        roots, old = self._roots()
+        want = {}
+        for s in skip:
+            s = os.path.normpath(os.path.abspath(str(s)))
+            if _owner(s, roots, set()) == fid:
+                want[_key(s)] = s
+        # Choices made for another library folder inside this one stay as they are.
+        new = {k for k in old if _owner(k, roots, set()) != fid} | set(want)
+        drop = [r["id"] for r in self.q("SELECT id, path FROM photos") if _owner(r["path"], roots, new) is None
+                and _owner(r["path"], roots, set()) == fid]
+        marked = 0
+        if drop:
+            keep = {r[0] for r in self.q("SELECT id FROM photos WHERE fav=1 "
+                                         "UNION SELECT photo_id FROM album_photos")}
+            marked = sum(i in keep for i in drop)
+        if dry_run:
+            return {"hide": len(drop), "marked": marked}
+        self._unskip(lambda k: k not in new)
+        for s in want.values():
+            self.x("INSERT OR IGNORE INTO skip_folders(path) VALUES(?)", (s,))
+        self._reassign()
+        if drop:
+            self._delete_rows(drop)
+        self.bump()
+        self.scan_async()
+        return {"hide": len(drop), "marked": marked}
+
+    def _repath(self, src, target):
+        """After a library folder moved: its unread subfolders and the last sort moved with it."""
+        base = _key(src) + os.sep
+        n = len(src.rstrip("\\/"))
+        with self.lock:
+            for table, col in (("skip_folders", "path"), ("sort_undo", "src"), ("sort_undo", "dst")):
+                for r in self.db.execute(f"SELECT rowid AS i, {col} AS p FROM {table}").fetchall():
+                    if os.path.normcase(r["p"]).startswith(base):
+                        self.db.execute(f"UPDATE OR REPLACE {table} SET {col}=? WHERE rowid=?",
+                                        (target.rstrip("\\/") + r["p"][n:], r["i"]))
 
     def open_folder_path(self, fid):
         r = self.one("SELECT path FROM folders WHERE id=?", (fid,))
@@ -340,6 +491,7 @@ class Library(PeopleMixin):
                         with self.lock:
                             self.db.execute("UPDATE folders SET path=? WHERE id=?", (target, fid))
                         self._set_paths(fid, src, target)
+                        self._repath(src, target)
                         mp["done"], mp["bytes"] = mp["total"], mp["total_bytes"]
                         return
                     except OSError:
@@ -347,6 +499,7 @@ class Library(PeopleMixin):
                 os.makedirs(target, exist_ok=True)
                 with self.lock:
                     self.db.execute("UPDATE folders SET path=? WHERE id=?", (target, fid))
+                self._repath(src, target)
                 for path, size in files:
                     dst = os.path.join(target, os.path.relpath(path, src))
                     try:
@@ -408,13 +561,7 @@ class Library(PeopleMixin):
         threading.Thread(target=run, daemon=True, name="drive-watch").start()
 
     def folder_for(self, path):
-        np = os.path.normcase(os.path.abspath(path))
-        best = None
-        for r in self.q("SELECT id, path FROM folders"):
-            root = os.path.normcase(r["path"]).rstrip("\\/") + os.sep
-            if np.startswith(root) and (best is None or len(r["path"]) > len(best[1])):
-                best = (r["id"], r["path"])
-        return best[0] if best else None
+        return _owner(os.path.abspath(path), *self._roots())
 
     # ---------------------------------------------------------------- scan
     def scan_async(self):
@@ -438,13 +585,16 @@ class Library(PeopleMixin):
                  for r in self.q("SELECT id, path, size, mtime, folder_id FROM photos")}
         seen, todo = set(), []
         folders = self.q("SELECT id, path FROM folders")
+        roots, skips = self._roots()
+        stop = skips | set(roots)  # a library folder inside another one is read on its own turn
+        moved = []
         for f in folders:
             root = f["path"]
             if not os.path.isdir(root):
                 continue  # e.g. an external drive that isn't plugged in: keep its photos as they are
             for dirpath, dirnames, filenames in os.walk(root):
                 dirnames[:] = [d for d in dirnames
-                               if not d.startswith((".", "$")) and d != "System Volume Information"]
+                               if _readable_dir(d) and _key(os.path.join(dirpath, d)) not in stop]
                 for fn in filenames:
                     if fn.startswith("."):
                         continue
@@ -458,12 +608,19 @@ class Library(PeopleMixin):
                         continue
                     seen.add(p)
                     k = known.get(p)
+                    if k and k[3] != f["id"]:
+                        moved.append((f["id"], k[0]))
                     if k and k[1] == st.st_size and abs((k[2] or 0) - st.st_mtime) < 1:
                         continue
                     todo.append((p, st))
         # Only forget files whose folder is still there now. A drive unplugged before or during
         # the scan makes its files look deleted, and forgetting them would lose their albums,
         # favorites, faces and backup state.
+        if moved:
+            with self.lock:
+                self.db.executemany("UPDATE photos SET folder_id=? WHERE id=? "
+                                    "AND EXISTS(SELECT 1 FROM folders WHERE id=?)",
+                                    [(a, b, a) for a, b in moved])
         online = {f["id"] for f in folders if os.path.isdir(f["path"])}
         gone = [v[0] for p, v in known.items()
                 if p not in seen and v[3] in online and not os.path.exists(p)]
@@ -947,9 +1104,43 @@ class Library(PeopleMixin):
         return out
 
     # ------------------------------------------------------------ organize
-    def organize(self, ids, dry_run=True):
-        """Move files into <library folder>/<YYYY>/<YYYY-MM>/ by date taken."""
-        plan = []
+    def _sort_group(self, path, root):
+        """(folder, named) a photo counts under when sorting: the first folder on its way that a
+        person named, or the library folder itself for loose photos and date/camera folders."""
+        at = root
+        for part in os.path.relpath(os.path.dirname(path), root).split(os.sep):
+            if part in (".", ""):
+                continue
+            at = os.path.join(at, part)
+            if not _AUTO_DIR.fullmatch(part):
+                return at, True
+        return root, False
+
+    @contextmanager
+    def _no_scan(self):
+        """Keeps scans out while files move. A scan that sees a file halfway takes it for deleted
+        and forgets its favorites and albums."""
+        if not self._scan_lock.acquire(timeout=8):
+            raise ValueError("Erabox is still reading your folders. Try again when it's done.")
+        try:
+            yield
+        finally:
+            self._scan_lock.release()
+            self.scan_async()
+
+    def organize(self, ids, dry_run=True, groups=None):
+        if dry_run:
+            return self._organize(ids, True, groups)
+        with self._no_scan():
+            return self._organize(ids, False, groups)
+
+    def _organize(self, ids, dry_run, groups):
+        """Move files into <library folder>/<YYYY>/<YYYY-MM>/ by date taken.
+        Photos in folders a person named ("Wedding 2015") stay put unless that folder is in
+        groups. groups: the folders to sort, from the dry run; None sorts only the unnamed ones."""
+        chosen = None if groups is None else {_key(g) for g in groups}
+        plan, found, unread = [], {}, 0
+        roots, skips = self._roots()
         for pid in [int(i) for i in ids]:
             r = self.one("SELECT p.path, p.taken, p.mtime, f.path AS root FROM photos p "
                          "JOIN folders f ON f.id=p.folder_id WHERE p.id=?", (pid,))
@@ -959,23 +1150,92 @@ class Library(PeopleMixin):
             target = os.path.join(r["root"], f"{lt.tm_year}", f"{lt.tm_year}-{lt.tm_mon:02d}")
             if os.path.normcase(os.path.dirname(r["path"])) == os.path.normcase(target):
                 continue
-            plan.append((pid, r["path"], target))
-        example = None
-        if plan:
-            example = os.path.join(plan[0][2], os.path.basename(plan[0][1]))
+            if _owner(os.path.join(target, "x"), roots, skips) is None:
+                unread += 1  # it would go into a folder Erabox was told not to read, and vanish from it
+                continue
+            path, named = self._sort_group(r["path"], r["root"])
+            g = found.setdefault(_key(path), {"path": path, "named": named, "count": 0,
+                                              "example": os.path.join(target, os.path.basename(r["path"]))})
+            g["count"] += 1
+            if (not named) if chosen is None else (_key(path) in chosen):
+                plan.append((pid, r["path"], target, r["root"]))
         if dry_run:
-            return {"count": len(plan), "example": example}
+            return {"count": len(plan), "unread": unread,
+                    "groups": sorted(found.values(), key=lambda g: (g["named"], g["path"].lower()))}
         moved, errors = 0, []
-        for pid, src, target in plan:
+        now = time.time()
+        for pid, src, target, root in plan:
+            if not os.path.isdir(root):  # pulled out while sorting: leave the rest as it is
+                errors.append(f"{root} isn't connected anymore, so the rest wasn't sorted")
+                break
+            log = None
             try:
                 os.makedirs(target, exist_ok=True)
                 dst = unique_path(Path(target), os.path.basename(src))
+                # Written down before the move, so a crash halfway can still be undone.
+                log = self.x("INSERT INTO sort_undo(src, dst, at) VALUES(?,?,?)", (src, str(dst), now)).lastrowid
                 shutil.move(src, dst)
                 st = os.stat(dst)
                 self.x("UPDATE photos SET path=?, name=?, mtime=? WHERE id=?",
                        (str(dst), dst.name, st.st_mtime, pid))
                 moved += 1
+                if moved == 1:  # only the last sort that moved something can be undone
+                    self.x("DELETE FROM sort_undo WHERE at<>?", (now,))
             except Exception as e:  # noqa: BLE001
+                if log is not None and os.path.exists(src):
+                    self.x("DELETE FROM sort_undo WHERE id=?", (log,))
                 errors.append(f"{os.path.basename(src)}: {e}")
+        self.bump()
+        return {"moved": moved, "errors": errors}
+
+    def sort_undo_info(self):
+        r = self.one("SELECT COUNT(*) AS n, MAX(at) AS at FROM sort_undo")
+        return {"count": r["n"], "at": r["at"]} if r["n"] else None
+
+    def undo_organize(self) -> dict:
+        """Puts the files of the last sort back where they were, under their old names."""
+        with self._no_scan():
+            return self._undo_organize()
+
+    def _undo_organize(self):
+        rows = self.q("SELECT id, src, dst FROM sort_undo ORDER BY id DESC")
+        if not rows:
+            raise ValueError("There is no sort to undo.")
+        if not any(os.path.isdir(d) for d in {os.path.dirname(r["dst"]) for r in rows}):
+            raise ValueError("The folders with these photos aren't there. If they are on an external drive, "
+                             "plug it in and try again.")
+        moved, errors, dirs = 0, [], set()
+        for r in rows:
+            src, dst = r["src"], r["dst"]
+            if not os.path.exists(dst):
+                if not os.path.isdir(os.path.dirname(dst)):  # maybe unplugged: keep it for another try
+                    errors.append(f"{os.path.basename(dst)}: its folder isn't there right now")
+                    continue
+                # Deleted or moved since, so there is nothing to put back.
+                self.x("DELETE FROM sort_undo WHERE id=?", (r["id"],))
+                if not os.path.exists(src):
+                    errors.append(f"{os.path.basename(dst)}: it's no longer where the sort put it")
+                continue
+            try:
+                os.makedirs(os.path.dirname(src), exist_ok=True)
+                back = unique_path(Path(os.path.dirname(src)), os.path.basename(src))
+                shutil.move(dst, back)
+                self.x("UPDATE photos SET path=?, name=? WHERE path=?", (str(back), back.name, dst))
+                self.x("DELETE FROM sort_undo WHERE id=?", (r["id"],))
+                dirs.add(os.path.dirname(dst))
+                moved += 1
+            except Exception as e:  # noqa: BLE001
+                errors.append(f"{os.path.basename(dst)}: {e}")  # stays in the list, to try again
+        for d in dirs:  # the month and year folders, if they are empty now
+            for p in (d, os.path.dirname(d)):
+                try:
+                    os.rmdir(p)
+                except OSError:
+                    break
+        # A photo may have gone back to a folder that was unticked or added by itself since the sort.
+        self._reassign()
+        roots, skips = self._roots()
+        self._delete_rows([r["id"] for r in self.q("SELECT id, path FROM photos")
+                           if _owner(r["path"], roots, skips) is None])
         self.bump()
         return {"moved": moved, "errors": errors}
