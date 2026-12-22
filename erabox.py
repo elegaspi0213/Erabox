@@ -34,7 +34,7 @@ from phone_usb import UsbImport
 from video import Playback
 
 APP_NAME = "Erabox"
-APP_VERSION = "2.6.4"
+APP_VERSION = "2.7.0"
 LAN_PORT = 8765
 CHUNK = 1024 * 1024
 
@@ -393,6 +393,7 @@ class AppServer:
             "albums": self.lib.albums(),
             "people": self.lib.people_status(),
             "folders": self.lib.folders(),
+            "sort_undo": self.lib.sort_undo_info(),
             "move": self.lib.move_progress,
             "usb": self.usb.public() if self.usb else None,
             "phone": {**self.phone.state, "url": self.phone.url(ip), "ip": ip, "ips": ips,
@@ -473,7 +474,9 @@ class AppServer:
         if path == "trash":
             return L.trash(ids)
         if path == "organize":
-            return L.organize(ids, dry_run=bool(body.get("dry_run", True)))
+            return L.organize(ids, dry_run=bool(body.get("dry_run", True)), groups=body.get("groups"))
+        if path == "organize/undo":
+            return L.undo_organize()
         if path == "albums/create":
             aid = L.create_album(body.get("name"))
             if ids:
@@ -519,7 +522,11 @@ class AppServer:
             p = pick_folder()
             return {"path": p, "native": WINDOW is not None}
         if path == "folders/add":
-            return L.add_folder(body["path"])
+            return L.add_folder(body["path"], body.get("skip"))
+        if path == "folders/tree":
+            return L.subfolders(body["root"], body.get("path"))
+        if path == "folders/choose":
+            return L.choose_subfolders(int(body["id"]), body.get("skip", []), bool(body.get("dry_run", True)))
         if path == "folders/reveal":
             p = L.open_folder_path(int(body["id"]))
             if not p:
@@ -635,10 +642,11 @@ class AppServer:
             recent = [d for d in self.settings.get("save_dirs", [])
                       if os.path.normcase(d) != os.path.normcase(p)]
             self.settings["save_dirs"] = [p, *recent][:6]
-            if L.folder_for(os.path.join(p, "x")) is None:
+            added = L.folder_for(os.path.join(p, "x")) is None
+            if added:
                 L.add_folder(p)
             self.persist()
-            return {"ok": True, "path": p}
+            return {"ok": True, "path": p, "added": added}
         raise KeyError(path)
 
 

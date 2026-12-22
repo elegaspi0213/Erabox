@@ -8,7 +8,7 @@ helps you organize thousands of photos, and backs them up to Google Drive.
 ---
 
 ## For people using Erabox
-1. Download **Erabox-Setup-2.6.4.exe** and run it.
+1. Download **Erabox-Setup-2.7.0.exe** and run it.
 2. Click through the setup. It adds Start Menu and desktop shortcuts, allows Erabox through the
    firewall on private Wi-Fi, and can start Erabox with Windows if you tick that box.
 3. Uninstall it from **Settings → Apps** like any other app. Your photo files are never deleted.
@@ -37,7 +37,7 @@ Google sign-in from `%LOCALAPPDATA%\PhotoDrop` to `%LOCALAPPDATA%\Erabox`, and r
 
 ### Option B: build on your PC
 Install **Python 3.10+** (tick *Add to PATH*) and **Inno Setup 6**, then double-click
-**`build_installer.bat`**. Output: `installer\Output\Erabox-Setup-2.6.4.exe`.
+**`build_installer.bat`**. Output: `installer\Output\Erabox-Setup-2.7.0.exe`.
 
 ### Code signing (removes the SmartScreen warning)
 Sign `dist\Erabox\Erabox.exe` and the setup file with a code-signing certificate:
@@ -53,7 +53,8 @@ Unsigned apps still work. Windows builds trust as more people install them.
 | **Browse** | Timeline by month and day (date taken), thumbnail size slider, full-screen viewer with details |
 | **Find** | Search by name, date, month, year, camera, album or person |
 | **Clean up** | Duplicates and look-alikes, screenshots, **Largest files**, Quick sort with the keyboard, Recycle Bin deletes |
-| **Organize** | Albums, favorites, optional *Sort into folders* (Year / Month) |
+| **Organize** | Albums, favorites, optional *Sort into folders* (Year / Month), which leaves folders you named alone unless you tick them, and can be undone |
+| **Choose folders** | Pick which subfolders of a drive or folder Erabox reads, when you add it or later (right-click it in the sidebar) |
 | **People** | Finds faces and groups each person's photos, like the People album on an iPhone. Name people, merge two groups by giving them the same name, hide strangers, take out wrong photos (*Not this person*), name faces from a photo's info panel, search by name. Runs entirely on the PC (YuNet + SFace with ONNX Runtime); nothing is uploaded |
 | **Phone** | **Receive from phone**: QR code, iPhone or Android, same Wi-Fi. **Import with a USB cable** (Windows): pick whole years or months, skips photos already imported, needs no free space on the phone. Best for hundreds of photos |
 | **Google Drive** | Back up selected photos or the whole library into `My Drive › Erabox › Year › Year-Month`; auto-upload photos received from your phone; resumes after interruptions |

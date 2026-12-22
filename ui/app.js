@@ -77,12 +77,18 @@ const dayKey = t => { const d = new Date(t * 1000); return `${d.getFullYear()}-$
 const dayLabel = d => (d.getFullYear() === new Date().getFullYear() ? F_DAY : F_DAYY).format(d);
 const plural = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? '' : 's'}`;
 
-function toast(msg, bad = false) {
+function toast(msg, bad = false, action = null) {
   const t = document.createElement('div');
   t.className = 'toast' + (bad ? ' bad' : '');
   t.textContent = msg;
+  if (action) {
+    const b = document.createElement('button');
+    b.textContent = action.label;
+    b.onclick = () => { t.remove(); action.run(); };
+    t.appendChild(b);
+  }
   $('#toasts').appendChild(t);
-  setTimeout(() => t.remove(), bad ? 6000 : 3200);
+  setTimeout(() => t.remove(), action ? 12000 : bad ? 6000 : 3200);
 }
 async function safe(fn) {
   try { return await fn(); } catch (e) { toast(e.message || String(e), true); }
@@ -174,6 +180,8 @@ function renderNav() {
     + '<div class="navh">Cleanup</div>' + item('duplicates', 'copy', 'Duplicates', null)
     + item('largest', 'big', 'Largest files', null)
     + `<button class="nav" data-act="quick">${I.zap}<span>Quick sort</span></button>`
+    + (st.sort_undo && Date.now() / 1000 - st.sort_undo.at < 30 * 86400
+      ? `<button class="nav" data-act="undoSort" title="Put the files of the last Sort into folders back where they were">${I.refresh}<span>Undo last sort</span><em>${st.sort_undo.count.toLocaleString()}</em></button>` : '')
     + '<div class="navh">Backup</div>' + driveNavItem()
     + item('storage', 'disk', 'Storage', null)
     + `<div class="navh">Albums<button class="mini" data-act="newAlbum" title="New album">${I.plus}</button></div>`
@@ -481,7 +489,7 @@ function renderViewActions() {
   else if (v.startsWith('album:')) h = `<button class="ghost" data-act="renameAlbum">${I.edit}Rename</button><button class="ghost danger" data-act="deleteAlbum">${I.trash}Delete album</button>`;
   else if (v.startsWith('person:')) h = `<button class="ghost" data-view="people">${I.left}People</button><button class="ghost" data-act="namePerson">${I.edit}${S.person?.name ? 'Rename' : 'Add a name'}</button><button class="ghost" data-act="hidePerson">${I.eyeOff}${S.person?.hidden ? 'Show in People' : 'Hide'}</button>`;
   else if (v === 'people') h = `<button class="ghost" data-act="peopleHidden">${I.eyeOff}${S.showHidden ? 'Hide hidden people' : 'Show hidden people'}</button>`;
-  else if (v.startsWith('folder:')) h = `<button class="ghost" data-act="rescan">${I.refresh}Rescan</button><button class="ghost" data-act="removeFolder">${I.minus}Remove from library</button>`;
+  else if (v.startsWith('folder:')) h = `<button class="ghost" data-act="rescan">${I.refresh}Rescan</button><button class="ghost" data-act="subfolders">${I.folder}Choose subfolders</button><button class="ghost" data-act="removeFolder">${I.minus}Remove from library</button>`;
   else if (v === 'duplicates') h = `<button class="ghost" data-act="reloadDupes">${I.refresh}Refresh</button>`;
   $('#viewActions').innerHTML = h;
 }
@@ -561,15 +569,104 @@ function albumPicker(ids) {
   c.querySelector('#naName').onkeydown = e => { if (e.key === 'Enter') create(); };
   if (!albums.length) c.querySelector('#naName').focus();
 }
+// Asks which folders to sort. Folders the person named themselves start unticked.
+function sortBox(groups) {
+  return new Promise(res => {
+    const row = (g, i) => `<label class="ckrow"><input type="checkbox" data-g="${i}" ${g.named ? '' : 'checked'}><span><b>${esc(g.named ? g.path.split(/[\\/]/).pop() : 'Loose photos and date folders')}</b><small>${esc(g.path)}</small></span><em>${g.count.toLocaleString()}</em></label>`;
+    const named = groups.some(g => g.named);
+    const c = openModal(`<h2>Sort into Year / Month folders?</h2>
+      <p>This moves files on disk into Year / Month folders. Albums and favorites stay as they are, and you can undo it.</p>
+      ${named ? '<p class="muted">Folders with a name of their own are left alone. Tick one only if you want its photos taken out of it.</p>' : ''}
+      <div class="cklist">${groups.map(row).join('')}</div>
+      <p class="muted" id="sortEx"></p>
+      <div class="mbtns"><button data-r="0">Cancel</button><button class="primary" data-r="1"></button></div>`);
+    modalClose = res;
+    const go = c.querySelector('[data-r="1"]');
+    const picked = () => [...c.querySelectorAll('[data-g]:checked')].map(b => groups[+b.dataset.g]);
+    const draw = () => {
+      const p = picked(), n = p.reduce((a, g) => a + g.count, 0);
+      go.disabled = !n;
+      go.textContent = n ? `Move ${plural(n, 'file')}` : 'Nothing ticked';
+      c.querySelector('#sortEx').innerHTML = n ? `For example: <code>${esc(p[0].example)}</code>` : '';
+    };
+    c.querySelector('.cklist').onchange = draw; draw();
+    c.querySelector('[data-r="0"]').onclick = () => closeModal(null);
+    go.onclick = () => closeModal(picked().map(g => g.path));
+  });
+}
 async function organizeIds(ids) {
   const plan = await api('organize', { ids, dry_run: true });
-  if (!plan.count) { toast('Already sorted. Nothing to move.'); return; }
-  const ok = await confirmBox('Sort into Year / Month folders?',
-    `This moves <b>${plural(plan.count, 'file')}</b> on disk into Year / Month folders inside their library folder, for example:<br><code>${esc(plan.example)}</code><br><br>Albums and favorites stay as they are.`, 'Move files');
-  if (!ok) return;
-  const r = await api('organize', { ids, dry_run: false });
-  toast(`Moved ${plural(r.moved, 'file')}` + (r.errors.length ? ` · ${r.errors.length} failed: ${r.errors[0]}` : ''), !!r.errors.length);
-  refreshAll();
+  if (!plan.groups.length) { toast('Already sorted. Nothing to move.'); return; }
+  const groups = await sortBox(plan.groups);
+  if (!groups) return;
+  const r = await api('organize', { ids, dry_run: false, groups });
+  toast(`Moved ${plural(r.moved, 'file')}` + (r.errors.length ? ` · ${r.errors.length} failed: ${r.errors[0]}` : ''), !!r.errors.length,
+    r.moved ? { label: 'Undo', run: () => undoSort(false) } : null);
+  await poll1(); refreshAll();
+}
+function undoSort(ask = true) {
+  return safe(async () => {
+    const n = S.status.sort_undo?.count || 0;
+    if (ask && !await confirmBox('Undo the last sort?', `This puts <b>${plural(n, 'file')}</b> back in the folders they were in before.`, 'Put files back')) return;
+    const r = await api('organize/undo', {});
+    toast(`Put ${plural(r.moved, 'file')} back` + (r.errors.length ? ` · ${r.errors.length} not put back: ${r.errors[0]}` : ''), !!r.errors.length);
+    await poll1(); refreshAll();
+  });
+}
+// Checklist of the subfolders Erabox reads. Resolves to the paths NOT to read, or null.
+// first: folders/tree of the library folder itself (or of one about to be added).
+function subfolderBox(first, ok) {
+  return new Promise(res => {
+    const key = p => p.toLowerCase();
+    const skip = new Map(first.skips.map(p => [key(p), p]));
+    const rows = list => list.map(f => {
+      const off = skip.has(key(f.path));
+      return `<div class="ckitem"><div class="ckline">
+        <button class="ckmore" data-more="${esc(f.path)}" aria-label="Show folders inside" aria-expanded="false" ${f.more && !f.own ? '' : 'style="visibility:hidden"'} ${off ? 'disabled' : ''}>${I.right}</button>
+        <label class="ckrow"><input type="checkbox" data-p="${esc(f.path)}" ${off ? '' : 'checked'} ${f.own ? 'disabled' : ''}><span><b>${esc(f.name)}</b>${f.own ? '<small>Added to Folders by itself</small>' : ''}</span>${f.count ? `<em>${f.count.toLocaleString()}</em>` : ''}</label>
+      </div><div class="cksub" hidden></div></div>`;
+    }).join('');
+    const c = openModal(`<h2>Which folders should Erabox read?</h2>
+      <p class="muted">Untick a folder to keep its photos out of Erabox. Your files aren't moved or deleted. Photos directly in <b>${esc(first.root)}</b> are always read, and so are folders you make there later.</p>
+      <div class="ckall"><button class="ghost" data-all="1">Tick all</button><button class="ghost" data-all="0">Untick all</button></div>
+      <div class="cklist">${rows(first.folders)}</div>
+      <div class="mbtns"><button data-r="0">Cancel</button><button class="primary" data-r="1">${esc(ok)}</button></div>`);
+    modalClose = res;
+    const set = (b, on) => {
+      const p = b.dataset.p, item = b.closest('.ckitem'), more = item.querySelector('.ckmore'), sub = item.querySelector('.cksub');
+      b.checked = on;
+      for (const k of [...skip.keys()]) if (k === key(p) || k.startsWith(key(p) + '/') || k.startsWith(key(p) + '\\')) skip.delete(k);
+      if (!on) skip.set(key(p), p);
+      more.disabled = !on;
+      more.setAttribute('aria-expanded', 'false');
+      sub.hidden = true; sub.innerHTML = '';
+    };
+    const list = c.querySelector('.cklist');
+    list.onchange = e => { if (e.target.dataset.p) set(e.target, e.target.checked); };
+    list.onclick = e => {
+      const m = e.target.closest('[data-more]'); if (!m || m.disabled) return;
+      safe(async () => {
+        const sub = m.closest('.ckitem').querySelector('.cksub');
+        const open = m.getAttribute('aria-expanded') !== 'true';
+        if (open && !sub.innerHTML) sub.innerHTML = rows((await api('folders/tree', { root: first.root, path: m.dataset.more })).folders);
+        if (m.disabled) { sub.innerHTML = ''; return; } // unticked while loading
+        m.setAttribute('aria-expanded', open); sub.hidden = !open;
+      });
+    };
+    c.querySelectorAll('[data-all]').forEach(a => a.onclick = () =>
+      list.querySelectorAll(':scope > .ckitem > .ckline [data-p]:not(:disabled)').forEach(b => set(b, a.dataset.all === '1')));
+    c.querySelector('[data-r="0"]').onclick = () => closeModal(null);
+    c.querySelector('[data-r="1"]').onclick = () => closeModal([...skip.values()]);
+  });
+}
+async function chooseSubfolders(path) {
+  const t = await api('folders/tree', { root: path });
+  if (!t.folders.length) { toast('There are no folders inside this one.'); return; }
+  const skip = await subfolderBox(t, 'Save'); if (!skip) return;
+  const d = await api('folders/choose', { id: t.id, skip });
+  if (d.marked && !await confirmBox('Keep these photos out of Erabox?', `<b>${plural(d.marked, 'photo')}</b> in the folders you unticked ${d.marked === 1 ? 'is a favorite or in an album' : 'are favorites or in albums'}. They leave your favorites and albums, and ticking the folder again doesn't bring that back. The files stay where they are.`, 'Continue')) return;
+  await api('folders/choose', { id: t.id, skip, dry_run: false });
+  toast('Saved. Updating your library…'); await poll1(); refreshAll();
 }
 // Where received and imported photos go. Any drive works, external drives too.
 function changeSaveDir() {
@@ -578,6 +675,7 @@ function changeSaveDir() {
     const r = await api('phone/savedir', { path: p }); await poll1();
     toast(`New photos will be saved to ${r.path || p}`);
     if (S.view === 'storage') { S.stats = await api('stats'); renderPage(); }
+    if (r.added && $('#modal').hidden) await askSubfolders(r.path);
   });
 }
 // "Save to" picker for each import: the current folder, folders used before (other drives,
@@ -615,7 +713,12 @@ function askSaveDir() {
     const f = await pickFolderPath('Save photos to'); if (!f) return;
     const r = await api('phone/savedir', { path: f }); closeModal(); await poll1();
     toast(`Photos will be saved to ${r.path || f}`);
+    if (r.added) await askSubfolders(r.path);
   });
+}
+// The save folder also joins the library. When it already holds folders (a whole drive, say), ask which to read.
+async function askSubfolders(path) {
+  if ((await api('folders/tree', { root: path })).folders.length) await chooseSubfolders(path);
 }
 function saveOfflineNote() {
   const p = S.status.phone;
@@ -640,7 +743,11 @@ const actions = {
   async addFolder() {
     const p = await pickFolderPath('Add a folder');
     if (!p) return;
-    await api('folders/add', { path: p });
+    const t = await api('folders/tree', { root: p });
+    if (t.id != null) return chooseSubfolders(t.root); // already here: change what it reads
+    const skip = t.folders.length ? await subfolderBox(t, 'Add folder') : [];
+    if (!skip) return;
+    await api('folders/add', { path: p, skip });
     toast('Folder added. Indexing photos…'); await poll1();
   },
   async renameAlbum() {
@@ -653,6 +760,11 @@ const actions = {
     const id = +S.view.split(':')[1];
     if (!await confirmBox('Delete album?', `“${esc(viewTitle())}” will be deleted. The photos stay in your library.`, 'Delete album', true)) return;
     await api('albums/delete', { album: id }); toast('Album deleted'); await poll1(); go('all');
+  },
+  undoSort: () => undoSort(),
+  async subfolders() {
+    const f = S.status.folders.find(x => 'folder:' + x.id === S.view);
+    if (f) await chooseSubfolders(f.path);
   },
   async removeFolder() {
     const id = +S.view.split(':')[1];
@@ -1374,6 +1486,7 @@ $('#nav').addEventListener('contextmenu', e => {
     <button data-fm="open">${I.images}Open in Erabox</button>
     <button data-fm="reveal">${I.folder}Show in File Explorer</button>
     <button data-fm="move" ${f.online && !S.status.move?.running ? '' : 'disabled'}>${I.copy}Move to another location…</button>
+    <button data-fm="sub" ${f.online ? '' : 'disabled'}>${I.folder}Choose subfolders…</button>
     <button data-fm="rescan" ${f.online ? '' : 'disabled'}>${I.refresh}Rescan</button>
     <div class="cm-sep"></div>
     <button data-fm="remove">${I.minus}Remove from Erabox</button>`;
@@ -1390,6 +1503,7 @@ $('#nav').addEventListener('contextmenu', e => {
       if (act === 'open') return go('folder:' + f.id);
       if (act === 'reveal') return revealResult({ ...await api('folders/reveal', { id: f.id }), what: 'folder' });
       if (act === 'rescan') { await api('rescan', {}); return toast('Rescanning…'); }
+      if (act === 'sub') return chooseSubfolders(f.path);
       if (act === 'move') return moveFolder(f);
       if (act === 'remove') {
         if (!await confirmBox('Remove folder from Erabox?', `“${esc(f.name)}” will no longer show in Erabox. <b>The files stay where they are.</b>`, 'Remove')) return;
