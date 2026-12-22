@@ -13,6 +13,7 @@ import sqlite3
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 
 from PIL import Image, ImageOps
@@ -1115,12 +1116,31 @@ class Library(PeopleMixin):
                 return at, True
         return root, False
 
+    @contextmanager
+    def _no_scan(self):
+        """Keeps scans out while files move. A scan that sees a file halfway takes it for deleted
+        and forgets its favorites and albums."""
+        if not self._scan_lock.acquire(timeout=8):
+            raise ValueError("Erabox is still reading your folders. Try again when it's done.")
+        try:
+            yield
+        finally:
+            self._scan_lock.release()
+            self.scan_async()
+
     def organize(self, ids, dry_run=True, groups=None):
+        if dry_run:
+            return self._organize(ids, True, groups)
+        with self._no_scan():
+            return self._organize(ids, False, groups)
+
+    def _organize(self, ids, dry_run, groups):
         """Move files into <library folder>/<YYYY>/<YYYY-MM>/ by date taken.
         Photos in folders a person named ("Wedding 2015") stay put unless that folder is in
         groups. groups: the folders to sort, from the dry run; None sorts only the unnamed ones."""
         chosen = None if groups is None else {_key(g) for g in groups}
-        plan, found = [], {}
+        plan, found, unread = [], {}, 0
+        roots, skips = self._roots()
         for pid in [int(i) for i in ids]:
             r = self.one("SELECT p.path, p.taken, p.mtime, f.path AS root FROM photos p "
                          "JOIN folders f ON f.id=p.folder_id WHERE p.id=?", (pid,))
@@ -1130,20 +1150,24 @@ class Library(PeopleMixin):
             target = os.path.join(r["root"], f"{lt.tm_year}", f"{lt.tm_year}-{lt.tm_mon:02d}")
             if os.path.normcase(os.path.dirname(r["path"])) == os.path.normcase(target):
                 continue
+            if _owner(os.path.join(target, "x"), roots, skips) is None:
+                unread += 1  # it would go into a folder Erabox was told not to read, and vanish from it
+                continue
             path, named = self._sort_group(r["path"], r["root"])
             g = found.setdefault(_key(path), {"path": path, "named": named, "count": 0,
                                               "example": os.path.join(target, os.path.basename(r["path"]))})
             g["count"] += 1
             if (not named) if chosen is None else (_key(path) in chosen):
-                plan.append((pid, r["path"], target))
+                plan.append((pid, r["path"], target, r["root"]))
         if dry_run:
-            return {"count": len(plan),
+            return {"count": len(plan), "unread": unread,
                     "groups": sorted(found.values(), key=lambda g: (g["named"], g["path"].lower()))}
         moved, errors = 0, []
-        if plan:
-            self.x("DELETE FROM sort_undo")  # only the last sort can be undone
         now = time.time()
-        for pid, src, target in plan:
+        for pid, src, target, root in plan:
+            if not os.path.isdir(root):  # pulled out while sorting: leave the rest as it is
+                errors.append(f"{root} isn't connected anymore, so the rest wasn't sorted")
+                break
             log = None
             try:
                 os.makedirs(target, exist_ok=True)
@@ -1155,6 +1179,8 @@ class Library(PeopleMixin):
                 self.x("UPDATE photos SET path=?, name=?, mtime=? WHERE id=?",
                        (str(dst), dst.name, st.st_mtime, pid))
                 moved += 1
+                if moved == 1:  # only the last sort that moved something can be undone
+                    self.x("DELETE FROM sort_undo WHERE at<>?", (now,))
             except Exception as e:  # noqa: BLE001
                 if log is not None and os.path.exists(src):
                     self.x("DELETE FROM sort_undo WHERE id=?", (log,))
@@ -1168,16 +1194,24 @@ class Library(PeopleMixin):
 
     def undo_organize(self) -> dict:
         """Puts the files of the last sort back where they were, under their old names."""
+        with self._no_scan():
+            return self._undo_organize()
+
+    def _undo_organize(self):
         rows = self.q("SELECT id, src, dst FROM sort_undo ORDER BY id DESC")
         if not rows:
             raise ValueError("There is no sort to undo.")
-        for r in rows:
-            if not drive_present(r["dst"]):
-                raise ValueError("The drive with these photos isn't connected. Plug it in, then try again.")
+        if not any(os.path.isdir(d) for d in {os.path.dirname(r["dst"]) for r in rows}):
+            raise ValueError("The folders with these photos aren't there. If they are on an external drive, "
+                             "plug it in and try again.")
         moved, errors, dirs = 0, [], set()
         for r in rows:
             src, dst = r["src"], r["dst"]
-            if not os.path.exists(dst):  # deleted or moved since, so there is nothing to put back
+            if not os.path.exists(dst):
+                if not os.path.isdir(os.path.dirname(dst)):  # maybe unplugged: keep it for another try
+                    errors.append(f"{os.path.basename(dst)}: its folder isn't there right now")
+                    continue
+                # Deleted or moved since, so there is nothing to put back.
                 self.x("DELETE FROM sort_undo WHERE id=?", (r["id"],))
                 if not os.path.exists(src):
                     errors.append(f"{os.path.basename(dst)}: it's no longer where the sort put it")
@@ -1198,5 +1232,10 @@ class Library(PeopleMixin):
                     os.rmdir(p)
                 except OSError:
                     break
+        # A photo may have gone back to a folder that was unticked or added by itself since the sort.
+        self._reassign()
+        roots, skips = self._roots()
+        self._delete_rows([r["id"] for r in self.q("SELECT id, path FROM photos")
+                           if _owner(r["path"], roots, skips) is None])
         self.bump()
         return {"moved": moved, "errors": errors}

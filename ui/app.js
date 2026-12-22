@@ -570,7 +570,7 @@ function albumPicker(ids) {
   if (!albums.length) c.querySelector('#naName').focus();
 }
 // Asks which folders to sort. Folders the person named themselves start unticked.
-function sortBox(groups) {
+function sortBox(groups, unread) {
   return new Promise(res => {
     const row = (g, i) => `<label class="ckrow"><input type="checkbox" data-g="${i}" ${g.named ? '' : 'checked'}><span><b>${esc(g.named ? g.path.split(/[\\/]/).pop() : 'Loose photos and date folders')}</b><small>${esc(g.path)}</small></span><em>${g.count.toLocaleString()}</em></label>`;
     const named = groups.some(g => g.named);
@@ -578,6 +578,7 @@ function sortBox(groups) {
       <p>This moves files on disk into Year / Month folders. Albums and favorites stay as they are, and you can undo it.</p>
       ${named ? '<p class="muted">Folders with a name of their own are left alone. Tick one only if you want its photos taken out of it.</p>' : ''}
       <div class="cklist">${groups.map(row).join('')}</div>
+      ${unread ? `<p class="muted">${plural(unread, 'photo')} will stay put, because the year folder ${unread === 1 ? 'it' : 'they'} would go into is one Erabox is set not to read.</p>` : ''}
       <p class="muted" id="sortEx"></p>
       <div class="mbtns"><button data-r="0">Cancel</button><button class="primary" data-r="1"></button></div>`);
     modalClose = res;
@@ -596,8 +597,8 @@ function sortBox(groups) {
 }
 async function organizeIds(ids) {
   const plan = await api('organize', { ids, dry_run: true });
-  if (!plan.groups.length) { toast('Already sorted. Nothing to move.'); return; }
-  const groups = await sortBox(plan.groups);
+  if (!plan.groups.length) { toast(plan.unread ? 'Nothing moved: these photos would go into a year folder that Erabox is set not to read.' : 'Already sorted. Nothing to move.'); return; }
+  const groups = await sortBox(plan.groups, plan.unread);
   if (!groups) return;
   const r = await api('organize', { ids, dry_run: false, groups });
   toast(`Moved ${plural(r.moved, 'file')}` + (r.errors.length ? ` · ${r.errors.length} failed: ${r.errors[0]}` : ''), !!r.errors.length,
